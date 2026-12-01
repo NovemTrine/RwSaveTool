@@ -27,9 +27,13 @@ if ROOT not in sys.path:
 
 from core import room_geo                          # noqa: E402
 
-CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+# 游戏目录从环境变量取：Steam 库的位置因人而异，写死等于把本机路径提交进仓库
+# （换台机器还是死路径）。浏览器走常见安装位置，可用 RW_CHROME 覆盖。
+WORLD = os.environ.get("RW_WORLD_DIR", "")
+_PF = os.environ.get("PROGRAMFILES") or r"C:\Program Files"
+CHROME = os.environ.get("RW_CHROME") or os.path.join(
+    _PF, "Google", "Chrome", "Application", "chrome.exe")
 OUT = os.path.join(HERE, "_shots", "page")
-WORLD = r"d:/sortware/games/steam/steamapps/common/Rain World/RainWorld_Data/StreamingAssets/world"
 
 # 与房间卡的房间配色一致（灰阶）
 COL = {"air": "#535353", "solid": "#2f2f2f", "slope": "#2f2f2f",
@@ -154,11 +158,14 @@ Array.prototype.forEach.call(panels, draw);
 def main(argv=None):
     ap = argparse.ArgumentParser(description="房间卡杆子画法对比页")
     ap.add_argument("room", nargs="?", default="", help="房间名（sl_c12）或 .txt 路径")
-    ap.add_argument("--folder", default=os.path.join(WORLD, "sl-rooms"))
+    ap.add_argument("--folder", default=os.path.join(WORLD, "sl-rooms") if WORLD else "",
+                    help="房间 txt 目录（不给则用 RW_WORLD_DIR/sl-rooms）")
     ap.add_argument("--scale", type=int, default=9, help="1 格多少 px")
     args = ap.parse_args(argv)
 
     path = args.room
+    if not path and not args.folder:
+        sys.exit("需要 --folder=... 或环境变量 RW_WORLD_DIR=<游戏 StreamingAssets/world>")
     if not path:
         path = pick_room(args.folder)
     elif not path.lower().endswith(".txt"):

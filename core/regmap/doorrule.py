@@ -326,9 +326,15 @@ def map_side(room, other, flip=True):
 
     **仅供诊断/对照，不得用于布局决策**（2026-11-21 主人定案：`map_image` 的图标矩形
     不是给玩家看的那张图，每间房压成固定图标、整张再压进画布，长宽比失真）。
-    布局侧的方位改由门位合成（`engine_zq._pair_dir`）。
+    默认引擎（zq）的方位由门位合成（`engine_zq._pair_dir`），不读这里。
 
-    地图矩形 y **向下**（与屏幕同向，见 `model.Room` 的坐标约定）。
+    ⚠️ **`map_rect` 的 y 是朝上的，不是朝下的**（W-08 实测订正）。旧注释写「y 向下，
+    与屏幕同向」，`flip=True` 那支跟着把 `dy>0` 判成 `D`，于是**上下整个镜像**。
+    证据：拿全库相邻房间对与 `map_<reg>.txt` 的世界坐标比主轴方向，`dy` 取反对之后
+    一致率 UW 43.1%→84.3%、HI 57.1%→89.3%、WARD 37.7%→71.4%、SI 48.8%→74.4%，
+    取反前普遍低于 50%（等于系统性判反）。`dx` 的符号本来就是对的（不取反最高）。
+    影响面：只影响 `layout.py`（legacy 引擎，`dir_source=map` 时按它定方位）与
+    `warn/disagree` 这两个诊断计数；zq 引擎不吃这条。
     """
     ra, rb = room.map_rect, other.map_rect
     if not ra or not rb:
@@ -341,9 +347,6 @@ def map_side(room, other, flip=True):
     ratio = round(my / mx, 2) if mx else 0.0
     if abs(dx) >= abs(dy):
         return ("R" if dx > 0 else "L"), ratio
-    if flip:
-        # `map_rect` 的 y **向下**（与屏幕一致，见 model.Room 的坐标约定）：
-        # dy>0 表示对方在地图更下方 → 这边的门在底边（D）。
-        # 2026-11-21 修：原来这里也写反了，和门那四条证据一起错，所以互相"验证通过"。
-        return ("D" if dy > 0 else "U"), ratio
+    # `map_rect` 的 y 朝上：dy>0 = 对方在地图更上方 → 这边的门在顶边（U）。
+    # `flip` 参数保留只为兼容旧调用（`y_axis` 管的是房间格，不是地图矩形，不该混用）。
     return ("U" if dy > 0 else "D"), ratio

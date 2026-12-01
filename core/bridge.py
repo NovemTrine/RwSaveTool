@@ -82,7 +82,9 @@ _REGMA_RAW_MAX = 1
 # 15 = V1.25（№15：门点从框边界改画在管道口 E 上，连线端点同步；布局与 `pa/pb` 不变）。
 # 16 = v1.3.2（№8：等价来源折叠——MSE↔Downpour、The Watcher↔Watcher 默认只留官方层。
 #      筛选口径本来就进 key，但这次「哪些层算来源」的语义变了，索性一起把版本推上去）。
-_REGMA_RENDER_V = 16
+# 17 = v1.3.3（W-08：zq 引擎对齐阶段不再顶开重叠 → 每个区的房间坐标都变了。
+#      布局变了而版本没变的话，F5 之后内存缓存还会把旧 SVG 端上来）。
+_REGMA_RENDER_V = 17
 
 
 def _room_colors(code: str, geo: dict, region: dict | None) -> dict | None:
@@ -1114,6 +1116,224 @@ class Api:
             return {"ok": False, "error": str(exc), "path": target}
 
     # ------------------------------------------------------------------
+    # 打开模组目录（V1.3.3 · W-01）
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _mod_root_of(src: dict, code: str) -> str:
+        """从一层 `source` 推出「模组根目录」。
+
+        坑：`source.path` 指向的是**区域目录**（…/world/cc），不是模组根；
+        `modRoot` 只有工坊模组才写。所以先认 `modRoot`，再从 `path` 往上剥：
+
+            …/StreamingAssets/world/cc              → …/StreamingAssets/world   （官版本体，world 就是"那一包"）
+            …/mods/moreslugcats/world/cc            → …/mods/moreslugcats        （DLC）
+            …/312520/3314072844/modify/world/CC     → …/312520/3314072844        （工坊模组）
+        """
+        root = str(src.get("modRoot") or "").strip()
+        if root:
+            return root
+        raw = str(src.get("path") or "").strip()
+        if not raw:
+            return ""
+        parts = raw.replace("\\", "/").rstrip("/").split("/")
+        if parts and code and parts[-1].lower() == code.lower():
+            parts.pop()
+        while parts:
+            last = parts[-1].lower()
+            if last == "modify":
+                parts.pop()
+                continue
+            if last == "world":
+                above = parts[-2].lower() if len(parts) >= 2 else ""
+                # 官方本体没有"模组文件夹"，world 下就是全部官方区域，停在 world 更合适
+                if above == "streamingassets":
+                    break
+                parts.pop()
+                continue
+            break
+        return "/".join(parts)
+
+    # 排序权重：用户点「打开模组文件夹」是冲着工坊模组去的，官方垫底
+    MOD_TAG_RANK = {"工坊模组": 0, "模组": 1, "官方 DLC": 2, "游戏原版": 3, "导入目录": 4, "游戏目录": 5}
+
+    @staticmethod
+    def _mod_tag(item: dict) -> tuple[str, bool]:
+        """给一条候选打标签 + 判是否「官方内容」，返回 (tag, official)。
+
+        为什么不看 `source.kind`：Downpour 的内容在磁盘上就是
+        `StreamingAssets/mods/moreslugcats/`，导入器记成 `local_mod`，但它是游戏自带的
+        DLC，不是用户装的模组。按**路径**判才准，这也决定了清单里谁排前面。
+        """
+        level = int(item.get("level") or 1)
+        if level == 3:
+            return "导入目录", False
+        if level == 4:
+            return "游戏目录", True
+        p = str(item.get("path") or "").replace("\\", "/").lower()
+        if "/workshop/content/" in p:
+            return "工坊模组", False
+        if "streamingassets/mods/" in p:
+            return "官方 DLC", True
+        if "streamingassets/world" in p:
+            return "游戏原版", True
+        # 路径被抹空（发布包）或非常规布局：只能退回来源种类
+        return ("官方" if item.get("official") else "模组"), bool(item.get("official"))
+
+    @staticmethod
+    def _mod_key(path: str) -> str:
+        """目录 → 稳定的短键。前端点选后回传这个键，**不让页面直接传路径**。
+
+        为什么不传路径：`open_mod_dir` 若「传什么开什么」，页面 JS 就成了任意目录
+        打开器（本项目 SECURITY_AUDIT 有过先例）。键只在后端解析出的候选集里有意义，
+        页面拿不到集合外的键。
+        """
+        raw = os.path.normpath(path or "").lower()
+        return "m" + hashlib.md5(raw.encode("utf-8", "ignore")).hexdigest()[:8]
+
+    def mod_dirs(self, code: str = "") -> dict:
+        """这个区域**由哪些来源拼出来的** → 候选目录清单（只解析，不打开）。
+
+        为什么需要「清单」而不是「一个目录」（V1.3.3 W-02）：
+            一个区域常被多个来源同时改写——官方本体 + Downpour + Watcher + 若干
+            工坊模组，各自的 `modify/world/<REG>` 叠起来才拼出最终那张图。只回第一个
+            命中的目录，用户点开看到的往往不是他要检查的那个模组。
+            实测：本机 119 个区域里 52 个是多来源，CC 一个区就有 8 层。
+
+        合并规则：同一目录来自多层时合并成一条（官方三层都指向 StreamingAssets/world），
+            房间数累加、名字用「 / 」连。清单长度 = 真正的目录个数。
+
+        排序：模组在前（用户点这个按钮就是要看模组）→ 房间数多的在前 → 层的次序。
+            官方那条永远垫底。房间数最多的标 `major`。
+
+        目录拿不到时（**发布包用户的常态**：`path` / `modRoot` 已被
+        `strip_local_paths` 抹空，而模组层恰好都没有 `packId`）**仍然列出来**，
+        只把 `exists` 置 False。这样弹窗至少能回答「这张图被哪些模组改过」，
+        而不是干脆什么都不显示。
+        """
+        code = str(code or "").strip().upper()
+        region = region_store.get_region(code) if code else None
+        layers = list((region or {}).get("layers") or [])
+        ordered = [L for L in layers if L.get("enabled")] + [L for L in layers if not L.get("enabled")]
+
+        groups: "OrderedDict[str, dict]" = OrderedDict()
+        for layer in ordered:
+            src = layer.get("source") or {}
+            lid = str(layer.get("id") or "")
+            path = self._mod_root_of(src, code)
+            norm = os.path.normpath(path) if path else ""
+            gid = norm.lower() if norm else "id:" + lid
+            item = groups.get(gid)
+            if item is None:
+                pid = str(src.get("packId") or "").strip()
+                item = groups[gid] = {
+                    "key": self._mod_key(norm or gid),
+                    "path": norm,
+                    "exists": bool(norm) and os.path.isdir(norm),
+                    "level": 1,
+                    "labels": [],
+                    "layers": [],
+                    "rooms": 0,
+                    "packId": "" if pid.startswith("official:") else pid,
+                    "official": True,
+                    "kind": str(src.get("kind") or ""),
+                    "first": len(groups),
+                }
+            name = str(layer.get("label") or src.get("modName") or src.get("packLabel")
+                       or src.get("label") or lid or "").strip()
+            if name and name not in item["labels"]:
+                item["labels"].append(name)
+            item["layers"].append(lid)
+            item["rooms"] += len(layer.get("rooms") or [])
+            pid = str(src.get("packId") or "").strip()
+            if pid and not pid.startswith("official:") and item["official"]:
+                item["packId"] = item["packId"] or pid
+            # 只要掺进一个非官方来源，这条就不是「官方数据」了
+            if str(src.get("kind") or "") != "official" and not pid.startswith("official:"):
+                item["official"] = False
+
+        items = list(groups.values())
+
+        # 层来源全部落空时，才补「上次导入目录 / 游戏根目录」这两级兜底。
+        # 有真模组目录时不混进来，免得清单被两条永远不对的兜底项污染。
+        if not any(it["exists"] for it in items):
+            for cand in reversed(list(paths.load_config().get("importDirs") or [])):
+                cand = str(cand or "").strip()
+                if cand and os.path.isdir(cand):
+                    items.append({"key": self._mod_key(cand), "path": os.path.normpath(cand),
+                                  "exists": True, "level": 3, "labels": ["上次导入的目录"],
+                                  "layers": [], "rooms": 0, "packId": "", "official": False,
+                                  "kind": "import", "first": len(items)})
+                    break
+            for inst in official_world.find_installations():
+                root = str(inst.get("root") or "")
+                if root and os.path.isdir(root):
+                    items.append({"key": self._mod_key(root), "path": os.path.normpath(root),
+                                  "exists": True, "level": 4, "labels": ["游戏根目录"],
+                                  "layers": [], "rooms": 0, "packId": "", "official": True,
+                                  "kind": "install", "first": len(items)})
+                    break
+
+        for it in items:
+            it["label"] = " / ".join(it.pop("labels")) or os.path.basename(it["path"]) or "（未知来源）"
+            it["multi"] = len(it["layers"]) > 1
+            it["tag"], it["official"] = self._mod_tag(it)
+        items.sort(key=lambda it: (self.MOD_TAG_RANK.get(it["tag"], 9), -int(it["rooms"]), int(it["first"])))
+        if items:
+            top = max(items, key=lambda it: int(it["rooms"]))
+            for it in items:
+                it["major"] = bool(it is top and it["rooms"] > 0)
+
+        return {"ok": bool(items), "code": code, "items": items,
+                "multi": len(items) > 1,
+                "openable": sum(1 for it in items if it["exists"])}
+
+    def mod_dir_info(self, code: str = "") -> dict:
+        """兼容旧调用点：清单里第一条**能打开**的（就是「一键打开」会命中的那条）。
+
+        新代码请直接用 `mod_dirs`；保留这个是为了不破坏既有回归与外部脚本。
+        """
+        info = self.mod_dirs(code)
+        pick = next((it for it in info["items"] if it["exists"]), None)
+        out = dict(info)
+        if pick:
+            out.update(ok=True, path=pick["path"], label=pick["label"],
+                       official=pick["official"], level=pick["level"])
+        else:
+            out["ok"] = False
+            out["error"] = "没找到这个区域所属的模组目录（可能移动过，或这台机器没导入过这个模组）"
+            out["tried"] = [it["path"] for it in info["items"] if it["path"]][:4]
+        return out
+
+    def open_mod_dir(self, code: str = "", key: str = "") -> dict:
+        """在资源管理器里打开清单里的某个目录（有副作用的薄壳）。
+
+        `key` 为空 → 打开第一条可用的（一键打开的老行为）；带 key → 打开用户点的那条。
+        """
+        info = self.mod_dirs(code)
+        items = info.get("items") or []
+        if key:
+            pick = next((it for it in items if it["key"] == key), None)
+            if pick is None:
+                return {"ok": False, "error": "目录清单已经变化，请关掉弹窗重开一次"}
+        else:
+            pick = next((it for it in items if it["exists"]), None)
+        if pick is None:
+            return {"ok": False, "error": "没找到这个区域所属的模组目录"}
+        if not pick["exists"]:
+            return {"ok": False, "path": pick["path"], "label": pick["label"],
+                    "error": "这台机器上没有这个目录：%s（发布包里不记录模组路径，需要自己导入一次）" % pick["label"]}
+        target = pick["path"]
+        try:
+            if sys.platform.startswith("win"):
+                os.startfile(target)  # noqa: S606
+            else:
+                subprocess.Popen(["xdg-open", target])  # noqa: S603
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc), "path": target}
+        return {"ok": True, "path": target, "label": pick["label"],
+                "official": pick["official"], "level": pick["level"], "key": pick["key"]}
+
+    # ------------------------------------------------------------------
     # 外链（v1.3.2 №9）：Wiki 之类的固定链接交给系统浏览器
     # ------------------------------------------------------------------
     # 为什么不让前端用 <a target="_blank">：pywebview / WebView2 不保证把新窗口请求
@@ -1149,6 +1369,28 @@ class Api:
     # ------------------------------------------------------------------
     # W5b 导出：由后端写文件
     # ------------------------------------------------------------------
+    def _remember_export_dir(self, directory: str) -> str:
+        """记住「上次另存到哪」，下次另存从这儿开始；成功返回目录，没写成返回空串。
+
+        为什么单拎成方法：它是有副作用、又必须能测的行为。v1.3.2 里这段写在
+        `export_save` 尾部、条件是 `if not target:` —— 而 `target` 上面早已判空
+        return，条件恒假，于是「记住上次目录」一个版本都没生效过，且没有任何报错
+        （v1.3.3 W-06 修）。抽出来之后回归可以直接驱动它，不必真弹对话框。
+        """
+        d = str(directory or "").strip()
+        if not d or not os.path.isdir(d):
+            return ""
+        d = os.path.abspath(d)                # 存绝对路径：相对路径会随工作目录失效
+        try:
+            if str((paths.load_config().get("ui") or {}).get("exportDir") or "") == d:
+                return d                      # 没变就不写盘，省一次配置文件重写
+            # 用 patch 语义写，别自己 load→改→save：save_config 的 ui 是 merge，
+            # 整份传回去会把旧值一起合并，删键删不掉（W-06 的坑之一）
+            paths.save_config({"ui": {"exportDir": d}})
+        except Exception:  # noqa: BLE001
+            return ""                         # 记不住目录不影响这一次导出
+        return d
+
     def _export_start_dir(self) -> str:
         """另存为的起始目录：上次选过的 → 系统下载夹 → 桌面 → 家目录。
 
@@ -1174,7 +1416,8 @@ class Api:
             name 建议文件名（可以带路径，取 basename；非法字符会被剔掉）
             data `svg` 传文本；`png` 传 `data:image/png;base64,…` 或裸 base64
             kind "svg" / "png"，决定扩展名与文件类型过滤
-            target 指定落盘路径时**不弹对话框**（回归与将来的批量导出用；页面不传）
+            target 指定落盘路径时**不弹对话框**（回归与将来的批量导出用；页面不传），
+                   这种调用**不会**把目录记进配置 —— 只有用户亲手选的才记
 
         返回值：`{ok, path, dir, name, bytes}`；用户取消是 `{ok: False, canceled: True}`
         （前端据此不提示失败）。
@@ -1186,6 +1429,11 @@ class Api:
         if not os.path.splitext(base)[1]:
             base += ext
 
+        # 这条路径是否来自用户亲手点的「另存为」。只有它值得记进配置：
+        # 回归与将来的批量导出会直接传 target，把临时目录写进配置等于污染用户偏好。
+        # 必须**在**下面改写 target 之前算好 —— v1.3.2 的写法是写完之后再判 `if not target`，
+        # 而 target 早就判空 return 过，条件恒假，于是「记住上次目录」静默失效（W-06 修）。
+        from_dialog = not target
         if target:
             picked = [str(target)]
         else:
@@ -1225,14 +1473,8 @@ class Api:
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": "写入失败：%s" % exc, "path": target}
 
-        if not target:      # 只有用户亲手选的目录才值得记住；回归指定的临时路径不写配置
-            try:
-                cfg = paths.load_config()
-                ui = cfg.setdefault("ui", {})
-                ui["exportDir"] = os.path.dirname(target)
-                paths.save_config(cfg)
-            except Exception:  # noqa: BLE001
-                pass  # 记不住目录不影响这一次导出
+        if from_dialog:
+            self._remember_export_dir(os.path.dirname(target))
 
         return {
             "ok": True,

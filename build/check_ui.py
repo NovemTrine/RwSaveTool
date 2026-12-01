@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 
@@ -241,6 +242,11 @@ def main() -> int:
     expect(rs.get("backToOld") and rs.get("noNew"), "恢复默认没有生效")
     rg = out.get("regions") or {}
     expect((rg.get("overflowX") or 0) <= 1, f"区域表仍有横向溢出 {rg.get('overflowX')}px")
+
+    # 静态检查：界面不再保留窄屏断点（v1.3.3 W-02 定的是「不做窄屏适配」，min_size=1120×720）。
+    # 那两个 880px 断点原本在 min_size 之下、永远触发不了，删掉才有意义；这条防止再被加回来。
+    narrow = re.findall(r"@media\s*\([^)]*max-width[^)]*\)", html)
+    expect(not narrow, f"界面里又出现了窄屏断点：{narrow[:3]}")
 
     print("CHECK", "OK" if ok else "FAILED")
     return 0 if ok else 1

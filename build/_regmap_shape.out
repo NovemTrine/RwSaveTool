@@ -120,7 +120,7 @@
 区 92（弱区 3，无真值/失败 25）｜房间 6357｜边 7264｜可配对 236088
 quad  中位 83.0  均值 81.3  最低 43.4  最高 100.0（强区中位 82.8）
 ≥95% 5 区｜≥90% 19 区｜<80% 36 区｜总耗时 91.3 s
-报表 D:\Projects\Code_Projects\RwSaveTool\build\_regmap_shape.md
+报表 build/_regmap_shape.md
 图 UW    1600x1407  30 KB  scale 2.59
 图 HI    1600x484  24 KB  scale 2.34
 图 CC    1600x1175  41 KB  scale 4.05

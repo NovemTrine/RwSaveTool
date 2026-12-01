@@ -15,8 +15,10 @@
        非底色像素的包围盒横纵都 > 70%（整张图都在，不是被裁了一半）
     8. 落盘与提示（W5b）：后端按指定路径写出的字节与传入内容逐字一致；导出成功后
        右下角提示卡写明**完整保存路径**，带「打开所在文件夹 / 知道了」，点「知道了」能关
+    9. 记住上次目录（W-06 / v1.3.3）：走「另存为」那条路后 `config.ui.exportDir` 落盘，
+       下次起点跟着变；传 `target` 的回归/批量调用**不**改配置，跑完还还原用户原值
 产物： build/_shots/export/<CODE>.svg（导出文本）、export_sample.png、graph_sample.png、
-       _save/probe_map.svg / probe_map.png（后端落盘探针）
+       _save/probe_map.svg / probe_map.png（后端落盘探针）、_save/_dialog, _save/_batch
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ sys.path.insert(0, os.path.join(ROOT, "build"))
 
 import webview  # noqa: E402
 
+from core import paths  # noqa: E402
 from core.bridge import Api  # noqa: E402
 from _pngtool import read_png, write_png  # noqa: E402
 
@@ -135,6 +138,50 @@ def main() -> int:
           r_nowin.get("ok") is False and "对话框" in str(r_nowin.get("error") or ""),
           str(r_nowin)[:120])
 
+    # ---- W-06（V1.3.3）：另存为成功后要记住目录 ----
+    # 这条曾经是死分支：`export_save` 尾部写着 `if not target:`，而 target 早在上面判空
+    # return 过，条件恒假 ——「记住上次目录」一个版本都没生效，用户每次都被丢回「下载」。
+    # 真弹对话框没法自动化，所以塞一个假窗口，只替掉 create_file_dialog。
+    class _FakeDialog:
+        def __init__(self, path):
+            self._path = path
+
+        def create_file_dialog(self, *_a, **_kw):
+            return [self._path]
+
+    orig_export_dir = str((paths.load_config().get("ui") or {}).get("exportDir") or "")
+    dlg_dir = os.path.join(tmp_dir, "_dialog")
+    os.makedirs(dlg_dir, exist_ok=True)
+    dlg_path = os.path.join(dlg_dir, "from_dialog.svg")
+    api._window = _FakeDialog(dlg_path)
+    r_dlg = api.export_save("from_dialog.svg", "<svg/>", "svg")   # 不传 target → 走对话框那条路
+    api._window = _bak_window
+    saved_dir = str((paths.load_config().get("ui") or {}).get("exportDir") or "")
+    check("另存为成功后记住目录（W-06：这条分支曾经是死代码）",
+          r_dlg.get("ok") is True and os.path.isfile(dlg_path)
+          and os.path.abspath(saved_dir) == os.path.abspath(dlg_dir),
+          f"exportDir={saved_dir!r}")
+    check("记住的目录就是下次「另存为」的起点",
+          os.path.abspath(api._export_start_dir()) == os.path.abspath(dlg_dir),
+          api._export_start_dir())
+
+    # 传 target 的调用（回归 / 将来的批量导出）不该改配置，否则测试会把临时目录写进偏好。
+    # 断言用「调用前后不变」而不是「等于上一步的目录」：这样它只会因为自己的原因失败，
+    # 不会在"记住目录"已经坏了的时候跟着一起红（信号要纯）。
+    batch_dir = os.path.join(tmp_dir, "_batch")
+    os.makedirs(batch_dir, exist_ok=True)
+    prev_dir = str((paths.load_config().get("ui") or {}).get("exportDir") or "")
+    api.export_save("batch.svg", "<svg/>", "svg", target=os.path.join(batch_dir, "batch.svg"))
+    after_batch = str((paths.load_config().get("ui") or {}).get("exportDir") or "")
+    check("传 target 的导出不写 exportDir（回归不污染用户配置）",
+          after_batch == prev_dir, f"{prev_dir!r} → {after_batch!r}")
+
+    # 跑完还原用户原来的「上次目录」，回归不该留下副作用
+    paths.save_config({"ui": {"exportDir": orig_export_dir}})
+    check("回归结束已还原用户的 exportDir",
+          str((paths.load_config().get("ui") or {}).get("exportDir") or "") == orig_export_dir,
+          repr(orig_export_dir))
+
     def worker():
         time.sleep(2.6)
         try:
@@ -181,7 +228,7 @@ def main() -> int:
             out["tip"] = loads(js(
                 "JSON.stringify((function(){"
                 "var ok=window.__rwTest.exportTip({ok:true, name:'GW_map.png',"
-                "path:'C:/tmp/export/GW_map.png', bytes:845000}, '已导出 PNG 地图', '4800×3944');"
+                "path:'导出目录/GW_map.png', bytes:845000}, '已导出 PNG 地图', '4800×3944');"
                 "var el=document.getElementById('export-tip');"
                 "var r={shown:!!ok&&!!el&&el.classList.contains('on'),"
                 "text:el?el.textContent:'',"
@@ -193,7 +240,7 @@ def main() -> int:
             tp = out["tip"]
             check("导出成功后浮出提示卡", tp.get("shown") is True, str(tp)[:150])
             check("提示卡里写着完整保存路径",
-                  "C:/tmp/export/GW_map.png" in (tp.get("text") or ""),
+                  "导出目录/GW_map.png" in (tp.get("text") or ""),
                   str(tp.get("text"))[:150])
             check("提示卡写明「保存在」并带尺寸 / 体积",
                   "保存在" in (tp.get("text") or "") and "4800×3944" in (tp.get("text") or ""),

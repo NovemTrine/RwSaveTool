@@ -228,14 +228,14 @@
   .chip-warn{font-size:11.5px;color:#f0c674;background:rgba(240,198,116,.1);border:1px solid rgba(240,198,116,.3);padding:4px 9px;border-radius:999px}
 
   .result-grid{display:grid;grid-template-columns:280px minmax(0,1fr);gap:18px;align-items:start}
-  @media (max-width:880px){.result-grid{grid-template-columns:1fr}}
+  /* v1.3.3 W-02：窄屏分支已删。窗口 min_size=1120×720，880px 的断点永远到不了，
+     留着只会让人以为"还有一种窄布局要维护"。不再为窄宽度调布局、折行或加横向滚动兜底。 */
 
   /* sidebar */
   .sidebar{
     position:sticky;top:16px;background:var(--panel);border:1px solid var(--line);
     border-radius:16px;padding:10px;max-height:calc(100vh - 32px);overflow:auto;box-shadow:var(--shadow);
   }
-  @media (max-width:880px){.sidebar{position:static;max-height:none}}
   .sidebar-title{font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--dim);padding:8px 10px 10px}
   .camp{
     display:block;width:100%;text-align:left;appearance:none;cursor:pointer;font-family:inherit;
@@ -962,6 +962,23 @@
   .geo-pal-pop .rp-item span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .geo-pal-pop .rp-item input[type=color]{width:26px;height:19px;flex:none}
   .geo-pal-pop .rp-item .rp-hex{display:none}
+  /* V1.3.3 W-02：一个区域被多个来源同时改写时，「打开模组文件夹」先弹这一层让人挑。
+     外壳沿用配色浮层（.geo-pal-pop），只把宽度调宽一点装得下目录名。 */
+  .geo-mod-pop{width:326px}
+  .gm-row{display:block;width:100%;text-align:left;padding:7px 8px;margin-bottom:6px;
+    border:1px solid var(--line);border-radius:8px;background:transparent;cursor:pointer;
+    font:inherit;color:var(--text)}
+  .gm-row:hover{border-color:var(--accent);background:rgba(255,255,255,.05)}
+  .gm-row[disabled]{cursor:default;opacity:.5}
+  .gm-row[disabled]:hover{border-color:var(--line);background:transparent}
+  .gm-top{display:flex;align-items:center;gap:6px;font-size:12px;line-height:1.35}
+  .gm-name{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .gm-tag{flex:none;font-size:10px;padding:1px 5px;border-radius:5px;
+    border:1px solid var(--line);color:var(--muted)}
+  .gm-tag.major{color:var(--accent);border-color:var(--accent)}
+  .gm-sub{display:block;margin-top:3px;font-size:10.5px;color:var(--dim)}
+  .gm-path{display:block;margin-top:2px;font-size:10px;color:var(--dim);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .geo-pal-note{margin-top:7px;font-size:11px;line-height:1.5;color:var(--dim)}
   /* S4：连线 / 杆子参数（配色浮层下半段） */
   .geo-curve{margin-top:8px;padding-top:7px;border-top:1px solid var(--line)}
@@ -5890,12 +5907,22 @@ function parseSave(raw, onProgress){
            只是不再单独给"另存为 .svg"的出口。 */
         '<button class="btn ghost" id="geo-pal" type="button" ' +
           'title="本区的颜色、连线、杆子、引擎">设置</button>' +
+        /* V1.3.3 W-01：打开「模组」目录（不是 region_data 缓存目录；一个模组常带多个区域） */
+        '<button class="btn ghost" id="geo-open-mod" type="button" ' +
+          'title="在资源管理器打开这张图所属模组的根目录（一个模组可能含多个区域）">打开模组文件夹</button>' +
         '<button class="btn ghost" id="geo-exp-png" type="button" ' +
           'title="导出 2× PNG（同一份 SVG 光栅化，像素封顶 24 MP），弹出另存为让你选位置">导出 PNG</button>' +
         '<span class="map-hint" id="geo-meta">正在算布局…</span>' +
       '</div>' +
       '<div class="geo-stage" id="geo-stage" data-filter="' + esc(listState) + '">' +
         '<div class="geo-hold" id="geo-hold">正在算布局…<br>大区域要几秒</div>' +
+        /* V1.3.3 W-02：多来源时先弹「这份数据来自哪个目录」（与设置浮层同壳，二者互斥） */
+        '<div class="geo-pal-pop geo-mod-pop" id="geo-mod-pop" hidden>' +
+          '<div class="geo-pal-head"><span>这张图来自哪些模组</span>' +
+            '<button class="btn ghost" id="geo-mod-close" type="button">关闭</button></div>' +
+          '<div id="geo-mod-list"></div>' +
+          '<div class="geo-pal-note" id="geo-mod-note"></div>' +
+        '</div>' +
         '<div class="geo-pal-pop" id="geo-pal-pop" hidden>' +
           '<div class="geo-pal-head"><span>本区设置</span>' +
             '<button class="btn ghost" data-rgpreset="def" type="button" title="清掉本区自定义，回到区域调色板提取色（按子区域派生）">默认</button>' +
@@ -5915,7 +5942,8 @@ function parseSave(raw, onProgress){
               '<option value="straight">直连</option></select></label>' +
             '<label class="gc-row"><span>引擎</span><select id="gc-engine">' +
               '<option value="legacy">legacy（贴合）</option>' +
-              '<option value="zq">zq（门对齐+松弛）</option></select></label>' +
+              '<option value="zq">zq（门对齐+松弛）</option>' +
+              '<option value="exp">exp（实验·局部搜索）</option></select></label>' +
           '</div>' +
           '<div class="geo-anno" id="geo-anno">' +
             '<div class="ga-head"><span>标注</span>' +
@@ -6341,6 +6369,8 @@ function parseSave(raw, onProgress){
     if (palBtn) palBtn.addEventListener('click', function(ev){
       ev.stopPropagation();
       pop.hidden = !pop.hidden;
+      var mp = document.getElementById('geo-mod-pop');
+      if (mp && !pop.hidden) mp.hidden = true;   /* 与模组目录浮层互斥 */
       if (!pop.hidden){ rgRender(); gaPaint(); }
     });
     if (pop) pop.addEventListener('click', function(ev){ ev.stopPropagation(); });
@@ -6700,6 +6730,94 @@ function parseSave(raw, onProgress){
       toast('正在生成 PNG…稍后弹出保存位置');
       geoExportPng(2, { download: true, done: function(){ pngExp.disabled = false; } });
     });
+    /* 打开模组目录（V1.3.3 W-01 / W-02）。路径一律由后端解析，页面不传路径：
+       后端四级回退 → 本机 source.path / packId 反查工坊 / 上次导入目录 / Steam 探测。
+       W-02：一个区域常被多个来源同时改写（官方 + DLC + 若干工坊模组，CC 有 6 个），
+       只开第一个必然点错，所以先取清单 —— 单一来源直接开，多来源弹浮窗让人挑。 */
+    var modBtn = $('geo-open-mod'), modPop = $('geo-mod-pop');
+    var modListEl = $('geo-mod-list'), modNote = $('geo-mod-note');
+    var modItems = [];
+    function modOpen(key, row){
+      if (row) row.disabled = true;
+      bridgeCall('open_mod_dir', code, key).then(function(res){
+        if (row) row.disabled = false;
+        if (!res || !res.ok){ toast((res && res.error) || '打开目录失败'); return; }
+        if (modPop) modPop.hidden = true;
+        toast('已打开 ' + (res.label || '模组') + ' 目录');
+      }).catch(function(){
+        if (row) row.disabled = false;
+        toast('打开目录失败');
+      });
+    }
+    /* 路径只显示末两段：工坊模组的路径前半段人人相同（…\steamapps\workshop\content\312520\），
+       从左边截断等于把唯一能区分它们的那几个数字截掉了。完整路径留在 title 里。 */
+    function modShortPath(p){
+      var raw = String(p || '');
+      if (!raw) return '这台机器上没有这个目录';
+      var parts = raw.split(/[\\/]+/).filter(function(s){ return s; });
+      if (parts.length <= 2) return raw;
+      return '…\\' + parts.slice(-2).join('\\');
+    }
+    function modRender(){
+      if (!modListEl) return;
+      modListEl.innerHTML = modItems.map(function(it){
+        var sub = it.rooms ? ('贡献 ' + it.rooms + ' 间房' + (it.multi ? '（' + it.layers.length + ' 层叠加）' : ''))
+                           : '兜底目录（没有层来源时用）';
+        return '<button class="gm-row" type="button" data-modkey="' + esc(it.key || '') + '"' +
+                 (it.exists ? '' : ' disabled') + '>' +
+          '<span class="gm-top"><span class="gm-name" title="' + esc(it.label || '') + '">' +
+            esc(it.label || '（未知来源）') + '</span>' +
+            '<span class="gm-tag' + (it.major ? ' major' : '') + '">' + esc(it.tag || '') + '</span></span>' +
+          '<span class="gm-sub">' + esc(sub) + '</span>' +
+          '<span class="gm-path" title="' + esc(it.path || '') + '">' +
+            esc(modShortPath(it.path)) + '</span>' +
+        '</button>';
+      }).join('');
+      Array.prototype.forEach.call(modListEl.querySelectorAll('[data-modkey]'), function(row){
+        row.addEventListener('click', function(ev){
+          ev.stopPropagation();
+          modOpen(row.getAttribute('data-modkey'), row);
+        });
+      });
+    }
+    /* 回归专用：把后端清单直接灌进浮层（不点按钮，免得弹资源管理器） */
+    window.__rwModFill = function(list){
+      modItems = list || [];
+      modRender();
+      return modItems.length;
+    };
+    if (modBtn) modBtn.addEventListener('click', function(ev){
+      ev.stopPropagation();
+      modBtn.disabled = true;
+      bridgeCall('mod_dirs', code).then(function(res){
+        modBtn.disabled = false;
+        modItems = (res && res.items) || [];
+        if (!modItems.length){
+          toast((res && res.error) || '没找到这张图所属的模组目录');
+          return;
+        }
+        if (modItems.length === 1){ modOpen(modItems[0].key); return; }
+        var pp = document.getElementById('geo-pal-pop');
+        if (pp) pp.hidden = true;               /* 两个浮层不叠在一起 */
+        if (modNote) modNote.textContent = '这张图由 ' + modItems.length +
+          ' 个目录共同拼出，点一条在资源管理器打开；灰掉的是这台机器上没有的。';
+        modRender();
+        if (modPop) modPop.hidden = false;
+      }).catch(function(){
+        modBtn.disabled = false;
+        toast('读取模组目录失败');
+      });
+    });
+    if (modPop) modPop.addEventListener('click', function(ev){ ev.stopPropagation(); });
+    /* 点舞台空白处收起（与设置浮层同一套手感） */
+    stage.addEventListener('click', function(){ if (modPop) modPop.hidden = true; });
+    (function(){
+      var closeBtn = $('geo-mod-close');
+      if (closeBtn) closeBtn.addEventListener('click', function(ev){
+        ev.stopPropagation();
+        if (modPop) modPop.hidden = true;
+      });
+    })();
     /* 给回归脚本的入口：SVG 直接返字符串；PNG 异步，结果写进 window.__rwExportPng */
     if (window.__rwTest){
       window.__rwTest.exportSvg = function(){ return geoExportSvgText(false); };
@@ -10677,7 +10795,60 @@ function parseSave(raw, onProgress){
       s.karmaCap = c.karmaCap;
       return s;
     },
+    /* W-09 行为基线：把采集上下文钉死，否则基线不可复现。
+       两处会漏进来的会话状态：
+         · `state.selected` —— `openMap` 的房间集合来自 `regionRoomSets(rd, 当前战役)`，
+           变体区（GW/SU/HI…）换个战役就是另一套房间，两次采集能差 6 间房；
+         · `state.regmapAnno` —— 子区域标注开关，直接决定 `.an-lb` 的条数。
+       只改内存，不写配置文件；窗口一关就没了，不会动用户的偏好。 */
+    baselinePin: function(slugcat){
+      var list = (state.result && state.result.campaigns) || [];
+      var pick = null;
+      if (slugcat){
+        for (var i = 0; i < list.length; i++){
+          if (list[i].slugcat === slugcat){ pick = list[i]; break; }
+        }
+      }
+      if (!pick && list.length) pick = list[0];
+      if (!pick) return null;
+      state.selected = pick.slugcat;
+      state.roomStrict = true;
+      state.regmapAnno = {};
+      return { slugcat: pick.slugcat, campaigns: list.length, strict: state.roomStrict };
+    },
     tabKeys: function(){ return TABS.map(function(t){ return t[0]; }); },
+    /* W-09 行为基线：一次性把「全战役 × 全区域」的数值掏出来。
+       为什么不逐个调 campaign()/score()：24 个战役要跨进程往返 24 次，
+       既慢又容易和重绘抢跑；一次序列化回来，拿到的必然是同一帧的一致快照。
+       返回字段就是基线要固化的字段 —— 别往里加"将来可能有用"的东西。 */
+    baselineNumbers: function(){
+      var res = state.result;
+      if (!res) return null;
+      return (res.campaigns || []).map(function(c){
+        var s = calcScore(c);
+        return {
+          slugcat: c.slugcat,
+          score: { total: s.total, base: s.base, food: s.food, survives: s.survives,
+                   deaths: s.deaths, quits: s.quits, minutes: s.minutes,
+                   killScore: s.killScore, unknownCount: s.unknownCount },
+          regions: (c.regions || []).map(function(r){
+            var m = r.completion || {};
+            return {
+              code: r.name,
+              total: m.total, visited: m.visited, unknown: m.unknown,
+              /* 百分比留 3 位：整位会在"改了 0.4%"这种真实变动上装瞎 */
+              pct: m.pct == null ? null : Math.round(m.pct * 1000) / 1000,
+              shelters: m.sheltersTotal, sheltersVisited: m.sheltersVisited,
+              gates: m.gatesTotal, gatesVisited: m.gatesVisited,
+              cond: m.conditionalDropped == null ? 0 : m.conditionalDropped,
+              role: m.roleDropped == null ? 0 : m.roleDropped,
+              manual: m.manualDropped == null ? 0 : m.manualDropped,
+              source: m.source, variant: m.variant || null
+            };
+          })
+        };
+      });
+    },
     /* №7 回归用：直接开某个区域的地图，不依赖「区域表里那个按钮」的版式 */
     map: function(code){ openMap(String(code || '').toUpperCase()); },
     /* 译名回归用（v1.3.2）：原来靠「已发现庇护所」的 chips 挑"没内置译名的区"，
@@ -10758,6 +10929,29 @@ function parseSave(raw, onProgress){
       var pop = document.getElementById('geo-pal-pop');
       if (pop) pop.hidden = (on === false);
       return !!(pop && !pop.hidden);
+    },
+    /* W-02：模组目录选择浮层。
+       `open()` 只渲染不点开 —— 回归里真点会弹资源管理器，把 CI 卡死。
+       返回渲染出的行数与每行的 {key,label,tag,exists}，供 check_map 断言。 */
+    modPanel: function(on){
+      var pop = document.getElementById('geo-mod-pop');
+      if (pop) pop.hidden = (on === false);
+      return !!(pop && !pop.hidden);
+    },
+    modRows: function(){
+      var rows = document.querySelectorAll('#geo-mod-list [data-modkey]');
+      return Array.prototype.map.call(rows, function(r){
+        var nameEl = r.querySelector('.gm-name'), tagEl = r.querySelector('.gm-tag');
+        return {key: r.getAttribute('data-modkey'),
+                label: (nameEl && nameEl.textContent) || '',
+                tag: (tagEl && tagEl.textContent) || '',
+                exists: !r.disabled,
+                path: ((r.querySelector('.gm-path') || {}).textContent) || ''};
+      });
+    },
+    /* 用后端返回的清单直接渲染（不经过 bridgeCall），回归里替代真实点击 */
+    modFill: function(list){
+      return window.__rwModFill ? window.__rwModFill(list) : -1;
     },
     /* W5：拓扑图导出（异步，结果写进 window.__rwExportGraph） */
     exportGraph: function(scale, sample){

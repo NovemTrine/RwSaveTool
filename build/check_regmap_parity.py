@@ -11,8 +11,12 @@
     · stats 里 rooms / edges / overlaps / route_unresolved 相同
 任何一项不符 → 打印前 5 处差异并以退出码 1 结束。
 
-DEP 说明：demo 只在本机存在（`../AI_Workspace/.../2026-11-19-23-55-46`），
-这是开发期对拍脚本，不进打包产物。
+DEP 说明：demo 不随仓库分发（它只在本机/某台开发机上存在），所以路径从环境变量取：
+
+    RW_DEMO_DIR=<含 region_map/ 的那一层目录> python build/check_regmap_parity.py
+
+没设就直接退出并给出这句提示——**不要把本机路径写进代码**：换台机器是死路径，
+而且会被提交带出去。
 """
 
 from __future__ import annotations
@@ -24,9 +28,11 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-DEMO = r"D:/Projects/AI_Workspace/WorkBuddy_Workspace/2026-11-19-23-55-46"
-if os.path.isdir(DEMO):
-    sys.path.insert(0, DEMO)
+DEMO = os.environ.get("RW_DEMO_DIR", "")
+if not DEMO or not os.path.isdir(DEMO):
+    sys.exit("需要 RW_DEMO_DIR=<含 region_map/ 的 demo 目录>；demo 不随仓库分发，"
+             "这个脚本只在有对拍样本的机器上跑。")
+sys.path.insert(0, DEMO)
 
 import region_map                                   # noqa: E402  demo
 from core import paths                              # noqa: E402
@@ -81,9 +87,6 @@ def compare(code: str) -> list[str]:
 
 
 def main() -> int:
-    if not os.path.isdir(DEMO):
-        print("找不到 demo 目录：%s" % DEMO)
-        return 2
     codes = [c.upper() for c in sys.argv[1:]] or region_codes()
     print("对拍 %d 个区域（容差 %g）…" % (len(codes), TOL))
     fails = 0

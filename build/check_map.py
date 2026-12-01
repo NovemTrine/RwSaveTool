@@ -346,9 +346,67 @@ def main() -> int:
             check("方块图彻底下线（无底图 / 层按钮 / 图纸底板 / 方块矩形）",
                   not m.get("block") and not m.get("layers"), str(m)[:160])
             check("几何图有连线", (m.get("links") or 0) > 0, f"links={m.get('links')}")
-            check("工具栏只剩「区域拓扑 / 设置」，没有「几何图 / 底图」",
+            check("工具栏没有「几何图 / 底图」残留按钮（「区域拓扑」仍在）",
                   js("!document.getElementById('map-geo') && !document.getElementById('map-base-btn')"
                      " && !!document.getElementById('map-graph')"))
+            # W-01（V1.3.3）：打开模组文件夹按钮 —— 位置在「设置」右边，且解析得出一级目录
+            check("工具栏有「打开模组文件夹」按钮，且紧挨着「设置」",
+                  js("(function(){var b=document.getElementById('geo-open-mod'),"
+                     "p=document.getElementById('geo-pal');"
+                     "return !!(b&&p&&b.parentNode===p.parentNode&&p.nextElementSibling===b);})()"))
+            md = api.mod_dir_info(out.get("openTarget") or "")
+            check("模组目录能解析到（只解析不打开，回归时不弹资源管理器）",
+                  bool(md.get("ok")) and os.path.isdir(str(md.get("path") or "")), str(md)[:140])
+
+            # W-02（V1.3.3）：一个区域常被多个来源同时改写（官方 + DLC + 工坊模组），
+            # 只回第一个目录会让用户点错，所以改成「清单 + 浮窗让人挑」。
+            dirs = api.mod_dirs(out.get("openTarget") or "")
+            items = dirs.get("items") or []
+            check("模组目录返回的是清单而不是单个目录（多来源区域 ≥2 条）",
+                  bool(dirs.get("multi")) and len(items) >= 2, f"items={len(items)}")
+            check("清单里每条都有 key / label / tag，且 key 不重复",
+                  bool(items) and all(it.get("key") and it.get("label") and it.get("tag") for it in items)
+                  and len({it["key"] for it in items}) == len(items),
+                  str([it.get("tag") for it in items])[:120])
+            check("清单里标 exists 的目录真实存在，工坊模组排在官方前面",
+                  all(os.path.isdir(it["path"]) for it in items if it.get("exists"))
+                  and (items[0].get("tag") in ("工坊模组", "模组") if items else False),
+                  str([(it.get("tag"), it.get("exists")) for it in items])[:140])
+            bad = api.open_mod_dir(out.get("openTarget") or "", "m00000000")
+            check("伪造的 key 一律拒绝（不传路径给页面，也不开任意目录）",
+                  not bad.get("ok") and not bad.get("path"), str(bad)[:120])
+
+            # 浮层渲染（把后端清单直接灌进去，避免真点按钮弹资源管理器）
+            js("window.__rwTest.modFill(JSON.parse(%s))" % json.dumps(json.dumps(items)))
+            rows = loads(js("JSON.stringify(window.__rwTest.modRows())")) or []
+            check("模组浮层把清单逐条画出来了（行数一致、标签一致）",
+                  len(rows) == len(items) and [r.get("tag") for r in rows] == [it.get("tag") for it in items],
+                  f"rows={len(rows)} items={len(items)}")
+            check("浮层与「设置」浮层互斥（开「设置」会把模组浮层收起）",
+                  js("(function(){var t=window.__rwTest;"
+                     "t.geoPanel(false); t.modPanel(true);"
+                     "document.getElementById('geo-pal').click();"
+                     "var a=document.getElementById('geo-pal-pop').hidden;"
+                     "var b=document.getElementById('geo-mod-pop').hidden;"
+                     "t.geoPanel(false); t.modPanel(false);"
+                     "return a===false && b===true;})()"),
+                  "点「设置」后模组浮层应收起")
+
+            # 端到端：真点按钮 → bridgeCall('mod_dirs') → 渲染。
+            # 只在多来源时点：单一来源会直接开资源管理器，把 CI 卡住。
+            if len(items) > 1:
+                js("document.getElementById('geo-open-mod').click()")
+                for _ in range(12):
+                    time.sleep(0.3)
+                    if js("!document.getElementById('geo-mod-pop').hidden"):
+                        break
+                live = js("document.querySelectorAll('#geo-mod-list [data-modkey]').length")
+                check("点按钮真的走通了 bridgeCall → 浮层（不是只靠测试钩子）",
+                      bool(live) and live == len(items), f"live={live} items={len(items)}")
+                js("document.getElementById('geo-mod-close').click()")
+                check("「关闭」按钮收起浮层",
+                      js("document.getElementById('geo-mod-pop').hidden"))
+
 
             # ---- 清单分母 = 几何图上的房间（唯一真值） ----
             out["muAll"] = loads(js(

@@ -193,7 +193,11 @@ def _order_bfs(boxes, pair_area):
 
 
 def _push_out(box, others, gap, skip, limit=120):
-    """把 box 推到不与 others 相交；被它压住的「已放置」框也一起推（传递一层）。"""
+    """把 box 推到不与 others 相交（**只动 box 自己**）。
+
+    旧说明写「被它压住的已放置框也一起推（传递一层）」——代码里从来没有这一步，
+    这里以代码为准订正（W-08 复核）。
+    """
     pool = [o for o in others if id(o) not in skip] + [box]
     me = len(pool) - 1
     grid = _grid(pool)
@@ -219,14 +223,21 @@ def _push_out(box, others, gap, skip, limit=120):
     return False
 
 
-def align_pass(boxes, pairs, gap, order):
-    """① 对齐：把新框摆到「两扇门相距 gap」的位置，再顶开已放置的框。
+def align_pass(boxes, pairs, gap, order, push=0):
+    """① 对齐：把新框摆到「两扇门相距 gap」的位置。
 
     ⚠️ `done` **必须是 list，不能是 set**（V1.24 修）：`Box` 没有 `__hash__`，
     集合的迭代顺序按对象 `id()`（内存地址）排，每次重算地址都不同 → `_push_out()`
     顶开「已放置框」的顺序跟着变 → 同一份数据两次布局差 10~80 单位。
     实测（SL 96 间）：set 版连续三次 96/96 间坐标不同；list 版三次**逐位相同**。
     顺序语义没变（还是放置先后），只是把它固定下来。
+
+    `push`（W-08 改默认 **0 = 不顶开**；1 = 旧行为，留作回退）：旧行为是每放一间就 `_push_out` 顶开重叠。实测这会把
+    新框从「门对门」的位置推走，而它推的方向只看最小穿透轴、与父子关系无关 ——
+    错一次就永久留在错的位置上，后面补不回来。关掉之后让 ②③ 两段（力松弛 + 去重叠）
+    统一收重叠，门对齐的位置得以保留。全库 92 个有真值的区：`quad<80%` 的从 12 个降到 10 个，
+    ≥90% 的从 57 个升到 61 个，中位 92.7→92.9、均值 88.3→88.9；TX 73.7→83.1 最明显。
+    重叠 / 未解线都是 0，总耗时不变（93.5 s → 92.6 s）。
     """
     done = []
     for (end, box) in order:
@@ -239,24 +250,39 @@ def align_pass(boxes, pairs, gap, order):
         off = box.off(end["mate"])
         box.x = pa[0] + n[0] * gap - off[0]
         box.y = pa[1] + n[1] * gap - off[1]
-        _push_out(box, list(done), gap, skip=set())
+        if push == 1:
+            _push_out(box, list(done), gap, skip=set())
         done.append(box)
     return
 
 
 # ------------------------------------------------------------------ ② 力松弛
 
-def force_pass(boxes, pairs, gap, iters, seed=42):
+# 方位弱约束的力度（W-08 试过 0.25 / 0.40：中位只 +0.1，`quad<80%` 的区却从 10 个变 11 个，
+# 不划算，维持 0.12。想调先跑 `build/check_regmap_shape.py` 的前后对照）。
+DIR_K = 0.12
+
+
+def force_pass(boxes, pairs, gap, iters, seed=42, spring_norm=False):
     """② 力松弛：沿边把两扇门往一起拉（pull 由强到弱）+ 重叠相斥（repel 由弱到强）。
 
     2026-11-21 修过一次发散：原来目标点跟着自己动、又没限幅，链条会越拉越远
     （UW 从 ±300 跑到 ±96000）。现在改成**相对修正**：按方向走 `min(误差, 6)` 的一小步，
     两边各承担一半，单帧位移再夹一道。
+
+    `spring_norm`（实验引擎 `exp` 用，默认关）：每条边的位移按端点度数开方归一化。
+    一个连了 5 条边的房间，5 条边各拉它一下，合成位移是别人的好几倍，等于被"抢"得更狠；
+    除以 √度数后，各房间的等效步长回到同一量级。见 V1.32 报告 §5 F。
     """
     n = len(boxes)
     if n < 2:
         return
     idx = {id(b): k for k, b in enumerate(boxes)}
+    deg = [1] * n
+    if spring_norm:
+        for (ea, eb) in pairs:
+            deg[idx[id(ea["box"])]] += 1
+            deg[idx[id(eb["box"])]] += 1
     avg = sum(b.w + b.h for b in boxes) / (4.0 * n)
     cap = max(2.0, gap * 0.5)
     gcache = {"it": -99, "grid": None}
@@ -285,7 +311,7 @@ def force_pass(boxes, pairs, gap, iters, seed=42):
                 nx, ny = NORMAL[ms]
                 proj = (b.cx - a.cx) * nx + (b.cy - a.cy) * ny
                 if proj < 0:
-                    fix = min(-proj, 12.0) * pull * 0.12
+                    fix = min(-proj, 12.0) * pull * DIR_K
                     ia0, ib0 = idx[id(a)], idx[id(b)]
                     dx[ib0] += nx * fix
                     dy[ib0] += ny * fix
@@ -299,6 +325,8 @@ def force_pass(boxes, pairs, gap, iters, seed=42):
             if dist < 1e-9:
                 continue
             step = min(dist, 6.0) * pull * 0.5
+            if spring_norm:
+                step /= max(1.0, deg[idx[id(b)]]) ** 0.5
             ux, uy = ex / dist * step, ey / dist * step
             ia, ib = idx[id(a)], idx[id(b)]
             dx[ib] += ux
@@ -415,14 +443,21 @@ def pack_components(comps, gap):
 
 # ------------------------------------------------------------------ 主入口
 
+_CHAIN_W = (("channel", 1.0), ("effective", 0.7), ("camera", 0.5), ("edge", 0.4))
+
+
 def _pair_dir(ev_a, ev_b):
     """一条边两端 → 「b 相对 a 的方位」（`U/D/L/R`）。
 
     **只依赖房间自己的数据**（两端各自的出口落在哪面墙上），不碰 `map_image`、不碰世界坐标——
     那两个源 2026-11-21 被明确否掉（不是给玩家看的那张图）。
 
-    两端互证（`OPP[sb] == sa`）时直接采信 `sa`；冲突时取更贴边的一侧：
-    `t` 是出口到那面墙的距离比（0 = 紧贴），越小说明证据越硬。
+    两端互证（`OPP[sb] == sa`）时直接采信 `sa`。
+
+    冲突时（W-08 重做）不再「取 `t` 小的一侧」——**`t` 是门在墙上的位置比，不是贴边距离**，
+    拿它当"证据硬不硬"用错了字段（实测全库 1063 条冲突边只有 42.4% 判对）。
+    改成**多条证据链投票**：通道 / 有效区 / 摄像机 / 贴边各自表态支持哪一侧，按可信度加权，
+    票数相同再退回「门离哪面墙更近」（`dist`，格数；实测 56.4%）。投票后 **64.2%**。
     """
     sa, sb = ev_a["side"], ev_b["side"]
     if sa and sb and OPP.get(sb) == sa:
@@ -431,7 +466,20 @@ def _pair_dir(ev_a, ev_b):
         return OPP.get(sb)
     if not sb:
         return sa
-    return sa if float(ev_a.get("t", 1.0)) <= float(ev_b.get("t", 1.0)) else OPP.get(sb)
+    other = OPP.get(sb)
+    score = {sa: 0.0, other: 0.0}
+    for name, w in _CHAIN_W:
+        va = (ev_a.get("detail") or {}).get(name)
+        vb = (ev_b.get("detail") or {}).get(name)
+        if va:
+            score[sa if va == sa else other] += w
+        if vb:
+            score[other if OPP.get(vb) == other else sa] += w
+    if score[sa] > score[other] + 1e-9:
+        return sa
+    if score[other] > score[sa] + 1e-9:
+        return other
+    return sa if float(ev_a.get("dist", 1e9)) <= float(ev_b.get("dist", 1e9)) else other
 
 
 def build(rooms, opts=None):
@@ -502,7 +550,7 @@ def build(rooms, opts=None):
                 round(max(b.x + b.w for b in bs), 1), round(max(b.y + b.h for b in bs), 1)]
 
     order = _order_bfs(list(boxes.values()), pair_area)
-    align_pass(boxes, pairs, gap, order)
+    align_pass(boxes, pairs, gap, order, push=int(o.get("align_push") or 0))
     if dbg:
         print("   对齐后", _bounds())
 
@@ -526,7 +574,8 @@ def build(rooms, opts=None):
         comps.append(comp)
 
     force_pass(list(boxes.values()), pairs, gap,
-               iters=int(o.get("zq_iters") or max(40, len(boxes) * 6)))
+               iters=int(o.get("zq_iters") or max(40, len(boxes) * 6)),
+               spring_norm=bool(o.get("spring_norm")))
     if dbg:
         print("   力松弛后", _bounds())
     overlap_pass(list(boxes.values()), gap)

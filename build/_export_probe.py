@@ -5,7 +5,7 @@
 
 用法：
     .venv/Scripts/python.exe build/_export_probe.py            # 只验弹窗，然后 WM_CLOSE 取消
-    .venv/Scripts/python.exe build/_export_probe.py GW C:\\Temp\\rw_probe.svg
+    .venv/Scripts/python.exe build/_export_probe.py GW <目标路径>.svg
                                                                # 真填路径回车，验落盘 + 提示卡
 
 看到窗口标题里有「另存为」/「Save As」就算弹出来了；填路径那次还会报告
@@ -148,7 +148,7 @@ def main() -> int:
         if SAVE_TO:
             # 用 stub 顶掉系统对话框，直接给出路径：这样能一次跑完"内容交给后端 →
             # 后端写盘 → 前端拿到真实路径 → 提示卡显示"。对话框本身在另一种模式下验。
-            # `normpath` 是为了还原成 Windows 原生写法（`D:\a\b`），跟真对话框返回的一致。
+            # `normpath` 是为了还原成 Windows 原生写法（反斜杠分隔），跟真对话框返回的一致。
             window.create_file_dialog = lambda *a, **k: [os.path.normpath(SAVE_TO)]
 
         if MODE == "graph":

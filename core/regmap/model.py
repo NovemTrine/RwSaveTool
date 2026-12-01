@@ -86,7 +86,8 @@ class Room(object):
       `y = h-1` 是顶边。`exits[].x/y` 与 `cells` 的 y 都是这个口径。
     * 摄像机：`.txt` 里是像素、世界 y 向上、原点在房间左下角，单台 1400×800 px。
       这里换算成格：(x/20 + 35, y/20 + 20) —— 加的是半宽半高，得到**中心点**。
-    * 游戏内地图矩形 `map_rect`：y **向下**（和屏幕一致）。这份数据只用于交叉验，
+    * 游戏内地图矩形 `map_rect`：y **向上**（W-08 实测订正；旧文写"向下"，
+      导致 `doorrule.map_side` 整条上下轴镜像）。这份数据只用于交叉验，
       不参与房间内部几何。
 
     渲染布局时统一转成屏幕坐标（y 向下），转换只在 `thumbnail` 与 `layout` 里做。
@@ -105,7 +106,7 @@ class Room(object):
         self.cells = ""          # 行优先，长度 w*h，一格一个 hex：0 空 / 1 实心 / 2..15 斜面
         self.objs = None         # {(x,y): (对象编号…)}，按需解析（见 room_objects）
         self.sub = None
-        self.map_rect = None     # (x, y, w, h) 游戏内地图坐标，y 向下
+        self.map_rect = None     # (x, y, w, h) 游戏内地图坐标，y 向上（W-08 实测）
         self.world = None        # (x0, y0, x1, y1) 世界像素坐标
         self.order = 0           # 来源层序，越大越优先
         self.kind = ""
@@ -323,6 +324,12 @@ def _gate_dirs(layer):
         world/sl        →  world/gates
         modify/world/sl →  modify/world/gates      （模组自带的门）
     以前门被整类跳过，所以没人踩到这个坑；现在要画门，必须把这条目录补进候选。
+
+    **`worldDirs` 也要走一遍**（W-07 修）：CL / UG / SB 这类区域的房间全在
+    `mods/moreslugcats/world/<reg>-rooms` 或工坊包里，候选里就只剩模组自己的
+    `world/gates`；而 `GATE_HI_SH` 这种官方门的 txt 躺在
+    `StreamingAssets/world/gates/` —— 官方层的 `worldDirs` 里明明列着那个 `world`，
+    却没被拿来推 `gates`。结果 31 座门被误判成「缺 txt」（`check_gate_map` 复核出来的）。
     """
     bases = []
     src = layer.get("source") or {}
@@ -332,6 +339,9 @@ def _gate_dirs(layer):
     for f in (src.get("files") or []):
         if isinstance(f, dict) and isinstance(f.get("dir"), str) and f["dir"]:
             bases.append(f["dir"])
+    for d in (src.get("worldDirs") or []):
+        if isinstance(d, str) and d:
+            bases.append(d)          # 已经是 `…/world` 本身，下面会直接试 `<它>/gates`
     if isinstance(src.get("path"), str) and src["path"]:
         bases.append(src["path"])
     out = []
@@ -342,6 +352,45 @@ def _gate_dirs(layer):
                 key = os.path.normcase(os.path.abspath(cand))
                 if all(os.path.normcase(os.path.abspath(x)) != key for x in out):
                     out.append(cand)
+    return out
+
+
+_GATE_DIR_INDEX: dict = {}
+
+
+def global_gate_dirs(data_dir):
+    """**全库**所有已登记来源的 `gates` 目录（含官方），按数据目录缓存一次。
+
+    为什么必须跨区域找：一座门的地形只有一份，但**提供它的模组不一定是这个区的来源**。
+    实测（W-07）`GATE_MF_EU` 躺在 mod 3147907848 的 `world/gates/`，而 EU 的层里根本没有
+    这个模组；`GATE_GW_SL` 这类则是官方资产，而 DSL 一条官方层都没有。
+    只按本区的层推候选 → 这些门全被判成「缺 txt」，地图上凭空少画 16 座。
+
+    代价：第一次调用要读一遍 `region_data/*.json`（全库约 7 MB，~0.2 s），之后走缓存。
+    放在这里而不是桥接层，是为了守住本模块「只依赖标准库 + 磁盘数据」的约定。
+    """
+    key = os.path.normcase(os.path.abspath(data_dir))
+    hit = _GATE_DIR_INDEX.get(key)
+    if hit is not None:
+        return hit
+    found: dict = {}
+    try:
+        names = sorted(os.listdir(data_dir))
+    except OSError:
+        names = []
+    for fn in names:
+        if not fn.endswith(".json") or fn.startswith("_"):
+            continue
+        try:
+            with open(os.path.join(data_dir, fn), encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        for layer in (data.get("layers") or []):
+            for d in _gate_dirs(layer):
+                found.setdefault(os.path.normcase(os.path.abspath(d)), d)
+    out = list(found.values())
+    _GATE_DIR_INDEX[key] = out
     return out
 
 
@@ -579,8 +628,6 @@ def load_region(region_json, index_json=None, campaign=None, parser=None,
     flt = filters if isinstance(filters, dict) else None
     off = {str(x) for x in (flt or {}).get("off") or []}
     layers = [L for L in all_layers if _layer_kept(L, off, campaign)]
-    gates = sum(1 for L in layers for raw in (L.get("rooms") or [])
-                if is_gate(str(raw.get("name") or "").strip().upper()))
     # 目录候选要**跨层回退**：高层的同名房间经常只是「改了几个字段」，房间 .txt 仍
     # 躺在官方目录里。只在高层自己的 roomsDirs 里找，会平白丢掉一半房间。
     # 这里用**全量层**：被熄灭的来源也可能揣着别的层要用的房间文件。
@@ -594,9 +641,22 @@ def load_region(region_json, index_json=None, campaign=None, parser=None,
         for d in _gate_dirs(layer):
             if d not in all_dirs:
                 all_dirs.append(d)
+    # 全库兜底：门的资产可能由「不是本区来源」的模组、或官方本体提供
+    # （见 `global_gate_dirs` 的说明）。放最后 = 优先级最低，
+    # 本区/本模组自带的同名 txt 仍然先命中。
+    #
+    # **只给门用**，别并进 `all_dirs`：`_candidate_paths` 找不到时会把目录整个列一遍，
+    # 84 个目录 × 7411 间房 = 62 万次 listdir，`check_gate_map` 从 166 s 涨到 380 s。
+    gate_extra = [d for d in global_gate_dirs(os.path.dirname(os.path.abspath(region_json)))
+                  if d not in all_dirs]
 
     merged, has_map, variant_of = _merge_layers(layers)
     keep, replaced = _campaign_view(merged, has_map, variant_of, layers, campaign)
+
+    # 门数按**去重后的名字**算。同一座门在多层里各登记一次是常态（CC 8 层 → 16 条记录），
+    # 早先按层累加，CC 就把 6 座报成 16 座；而「图上门数」与界面标题都是从去重后的节点数的，
+    # 两边口径不一致时，`check_gate_map` 的「门账」永远平不了。
+    gates_keep = sum(1 for n in keep if is_gate(n))
 
     # 「没被筛过」的那一版只给两件事用：取色（切来源时配色不该跳）与孤岛判定
     # （度数用过滤前的邻居数，避免 №6/№7 两个筛选互相放大，见 `_filter_rooms`）。
@@ -614,7 +674,8 @@ def load_region(region_json, index_json=None, campaign=None, parser=None,
         _order, raw = merged[name]
         src_name = replaced.get(name, name)
         src_raw = merged.get(src_name, (0, raw))[1]
-        path = _locate(all_dirs, src_name) or _locate(all_dirs, name)
+        probe = all_dirs + gate_extra if is_gate(name) else all_dirs
+        path = _locate(probe, src_name) or _locate(probe, name)
         if not path:
             missing_file.append(src_name)
             continue
@@ -654,13 +715,18 @@ def load_region(region_json, index_json=None, campaign=None, parser=None,
 
     dropped = None
     color_rooms = None
+    gate_out = 0
     if flt:
-        rooms, dropped = _filter_rooms(rooms, merged, merged_all, keep_all,
-                                       variant_of_all, filters)
+        rooms, dropped, gate_out = _filter_rooms(rooms, merged, merged_all, keep_all,
+                                                 variant_of_all, filters)
         # 「因为来源被熄灭而根本没装进来」的房间也记一笔，否则
         # `rooms_total - len(rooms)` 会对不上 `dropped` 的合计（界面上要能自洽）
         dropped["source"] = max(0, len(keep_all) - len(keep))
         color_rooms = _color_rooms(rooms, merged_all, keep_all, all_dirs)
+
+    # 这个区在当前筛选口径下到底有几座门：`keep` 里的门名，去掉被条件/角色/手工剔掉的，
+    # 再往下只分三个去处（有 txt 且连得上 = 图上｜有 txt 没连线｜连 txt 都没有）。
+    gates = gates_keep - gate_out
 
     # ---- 大门：只留「在本区内至少有一条连线」的 ----
     # 另一侧的房在别的区域（`GATE_SL_MS` 只连 DM/MS 的房间）的门，图上没有可贴的地方；
@@ -696,6 +762,10 @@ def load_region(region_json, index_json=None, campaign=None, parser=None,
         "gates": gates,
         # 进了 keep 但没上图的大门：`dropped["gate"]` 的两部分之一（另一部分是没有 txt）
         "gates_off": gates_off,
+        # 另一半：连房间 txt 都找不到的门（模具只在 world 里登了名字）。
+        # 只留计数的话，`check_gate_map` 报「缺 txt 35」却指不出是哪 35 座，
+        # 复核时只能靠人一区一区翻 —— 名字在这里本来就是已知的，一并带出去。
+        "gates_missing": gate_missing,
         "campaign": campaign or "",
         "replaced": sorted(replaced.items()),
         "hidden": hidden,
@@ -832,25 +902,31 @@ def _filter_rooms(rooms, merged, merged_all, keep_all, variant_of_all, filters):
     deg = _degree_map(merged_all, keep_all, variant_of_all)
     out = []
     dropped = {"exclusive": 0, "hidden": 0, "manual": 0, "role": 0}
+    gate_out = 0          # 被筛选剔掉的大门数。单独计，不能并进 `dropped`（会与 `dropped["gate"]` 撞名，
+                          # 而 `Σdropped` 还要用于「房间数自洽」那条恒等式）
     for room in rooms:
         raw = (merged.get(room.name) or (0, {}))[1]
         exclusive = _clean_roles(raw.get("exclusive"))
         if exclusive and not (mine & set(exclusive)):
             dropped["exclusive"] += 1
+            gate_out += 1 if room.is_gate else 0
             continue
         hidden = _clean_roles(raw.get("hidden"))
         if hidden and (mine & set(hidden)):
             dropped["hidden"] += 1
+            gate_out += 1 if room.is_gate else 0
             continue
         if strict and room.name in manual:
             dropped["manual"] += 1
+            gate_out += 1 if room.is_gate else 0
             continue
         owners = room_owners(room.name)
         if strict and owners and not (mine & set(owners)) and deg.get(room.name, 0) <= 0:
             dropped["role"] += 1
+            gate_out += 1 if room.is_gate else 0
             continue
         out.append(room)
-    return out, dropped
+    return out, dropped, gate_out
 
 
 def _merge_exits(src_name, src_raw, name, base_raw, keep):

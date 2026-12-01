@@ -45,7 +45,7 @@ FAKE_BRIDGE = """
     return d.layers[0] || null;
   }
   window.pywebview = { api: {
-    app_info: function(){ return P({dataDir:'D:/.../RwSaveTool/region_data',
+    app_info: function(){ return P({dataDir:'region_data',
       defaultSaveDir:'<USERPROFILE>/AppData/LocalLow/Videocult/Rain World'}); },
     config: function(){ return P({ui:{regionSort:'code',regionSortDir:'asc'}}); },
     save_config: function(){ return P({}); },
@@ -67,7 +67,7 @@ FAKE_BRIDGE = """
     },
     delete_region: function(){ return P({ok:true}); },
     delete_layer: function(){ return P({ok:true}); },
-    open_data_dir: function(){ return P({ok:true,path:'D:/...'}); },
+    open_data_dir: function(){ return P({ok:true,path:'region_data'}); },
     pick_mod_dir: function(){ return P({canceled:true}); },
     pick_game_dir: function(){ return P({canceled:true}); },
     import_mod_path: function(){ return P({ok:true,saved:[],mods:[],warnings:[]}); },

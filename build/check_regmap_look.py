@@ -21,7 +21,12 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-for p in (ROOT, "D:/Projects/AI_Workspace/WorkBuddy_Workspace/2026-11-19-23-55-46"):
+# 借 demo 的 PNG 编码与画法（`region_map.raster`）。demo 不随仓库分发，
+# 路径从环境变量取；别把本机路径写进代码——换台机器就是死路径，还会被提交带出去。
+DEMO = os.environ.get("RW_DEMO_DIR", "")
+if not DEMO or not os.path.isdir(DEMO):
+    sys.exit("需要 RW_DEMO_DIR=<含 region_map/ 的 demo 目录>")
+for p in (ROOT, DEMO):
     if p not in sys.path:
         sys.path.insert(0, p)
 
@@ -160,7 +165,7 @@ def main(argv=None):
               % (code.upper(), w, h, len(data) / 1024.0, len(layout["nodes"]),
                  len(layout["edges"]), st.get("route_straight", 0),
                  st.get("route_elbow", 0), st.get("route_unresolved", 0), st.get("gap", 0)))
-    print("图在 %s" % OUT)
+    print("图在 %s" % os.path.relpath(OUT, ROOT).replace("\\", "/"))
     return 0
 
 

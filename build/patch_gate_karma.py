@@ -8,7 +8,7 @@
 用法：
     python build/patch_gate_karma.py                 # 只报告
     python build/patch_gate_karma.py --write         # 真写
-    python build/patch_gate_karma.py --root "D:/.../Rain World"   # 指定游戏目录
+    python build/patch_gate_karma.py --root "<游戏安装目录>/Rain World"
 """
 from __future__ import annotations
 

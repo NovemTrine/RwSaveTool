@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 
@@ -23,7 +24,7 @@ ROOT = os.path.dirname(HERE)
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from core.regmap import adapter                    # noqa: E402
+from core.regmap import adapter, doorrule          # noqa: E402
 
 FAILS = []
 SAMPLE = ["CC", "SU", "HI", "GW", "MS", "SL", "LF", "UW"]
@@ -84,6 +85,67 @@ def _side(r, x, y):
     return min(d.items(), key=lambda kv: (kv[1], "LRUD".index(kv[0])))[0]
 
 
+def _quad(dx, dy):
+    return ("R" if dx > 0 else "L") if abs(dx) >= abs(dy) else ("D" if dy > 0 else "U")
+
+
+def map_rect_agreement(code):
+    """`map_side`（map_image 图标矩形）与 `map_<reg>.txt` 世界坐标的主轴一致率。
+
+    W-08 补的守卫：`map_rect` 的 **y 是朝上的**，`map_side` 原来按"y 向下"解释，
+    整条上下轴是镜像的（2026-12-01 实测：取反前一致率 37~57%，取反后 59~89%）。
+    真值用世界坐标、被测的是图标矩形，两边不同源，不是同义反复。
+    返回 (一致数, 总数)；没有地图文件的区返回 (0, 0)。
+    """
+    reg = adapter.load_rooms(code)
+    with open(adapter.region_path(code), encoding="utf-8") as fh:
+        src = ((json.load(fh).get("layers") or [{}])[0].get("source") or {})
+    truth = {}
+    for d in src.get("worldDirs") or []:
+        p = os.path.join(d, code.lower(), "map_%s.txt" % code.lower())
+        if not os.path.isfile(p):
+            continue
+        with open(p, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if ": " not in line or line.startswith("Connection:"):
+                    continue
+                name, _, payload = line.partition(": ")
+                f = payload.split("><")
+                if len(f) < 4:
+                    continue
+                try:
+                    x1, y1, x2, y2 = (float(v) for v in f[:4])
+                except ValueError:
+                    continue
+                truth[name.strip().upper()] = ((x1 + x2) * 0.5, (y1 + y2) * 0.5)
+        break
+    if not truth:
+        return 0, 0
+    by = {r.name.upper(): r for r in reg["rooms"]}
+    seen = set()
+    ok = n = 0
+    for r in reg["rooms"]:
+        for ex in (r.exits or []):
+            to = str(ex[2] or "").upper()
+            if not to or to == r.name.upper() or to not in by:
+                continue
+            key = tuple(sorted((r.name.upper(), to)))
+            if key in seen:
+                continue
+            seen.add(key)
+            a, b = key
+            ra, rb = by[a].map_rect, by[b].map_rect
+            if not ra or not rb or a not in truth or b not in truth:
+                continue
+            got, _ratio = doorrule.map_side(by[a], by[b])
+            if got is None:
+                continue
+            want = _quad(truth[b][0] - truth[a][0], -(truth[b][1] - truth[a][1]))
+            n += 1
+            ok += 1 if got == want else 0
+    return ok, n
+
+
 def main(argv=None):
     args = [a for a in (argv if argv is not None else sys.argv[1:]) if not a.startswith("-")]
     if "--all" in (argv if argv is not None else sys.argv[1:]):
@@ -117,6 +179,37 @@ def main(argv=None):
     expect(ex >= 95.0, "出口落在实心格的比例 %.1f%%（应 ≥95，低了说明 y 又被翻了一次）" % ex)
     expect(mk >= 92.0, "珍珠/回响/传送点落在空气格的比例 %.1f%%（应 ≥92；翻一次只剩 60%%）" % mk)
     expect(bi >= 75.0, "两端门互逆率 %.1f%%（应 ≥75；它对这个镜像免疫，只作健康度）" % bi)
+
+    # 地图矩形（map_image 图标矩形）的上下极性：W-08 修过一次镜像，这里守住
+    mok = mn = 0
+    for code in codes:
+        try:
+            a, b = map_rect_agreement(code)
+        except Exception as exc:                   # noqa: BLE001
+            FAILS.append("%s 的地图矩形一致率算不出来：%r" % (code, exc))
+            continue
+        mok += a
+        mn += b
+    if mn:
+        pct = 100.0 * mok / mn
+        print("地图矩形主轴一致率：%d/%d = %.1f%%（与 map_<reg>.txt 世界坐标比）"
+              % (mok, mn, pct))
+        expect(pct >= 60.0,
+               "map_side 与地图真值主轴一致率 %.1f%%（应 ≥60；上下翻回去只剩 ~45%%）" % pct)
+
+    # 零重叠 / 零未解线：W-08 把「对齐阶段顶开重叠」关掉之后，全靠 ②③ 两段收，
+    # 这里对所有抽样的区一起验，防止某个区悄悄留下重叠。
+    bad = []
+    for code in codes:
+        try:
+            st = adapter.build(code)["stats"]
+        except Exception as exc:                   # noqa: BLE001
+            FAILS.append("%s 布局抛异常：%r" % (code, exc))
+            continue
+        if st.get("overlaps") or st.get("route_unresolved"):
+            bad.append("%s 重叠 %s / 未解 %s" % (code, st.get("overlaps"),
+                                                st.get("route_unresolved")))
+    expect(not bad, "抽样区零重叠、零未解线%s" % ("" if not bad else "：" + "；".join(bad)))
 
     # 点名验收
     if "CC" in codes:

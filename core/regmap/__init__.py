@@ -11,7 +11,7 @@
 """
 from __future__ import annotations
 
-from . import anno, colors, config, doorrule, engine_zq, fx, layout as layout_mod, model, thumbnail
+from . import anno, colors, config, doorrule, engine_exp, engine_zq, fx, layout as layout_mod, model, thumbnail
 
 __all__ = ["build_rooms", "build_region_layout", "load_region", "campaign_names",
            "config", "doorrule", "model", "anno", "colors"]
@@ -28,11 +28,26 @@ def campaign_names(region_json):
 
 
 def _run_engine(rooms, p):
-    """按 `engine` 选引擎；zq 出异常就退回 legacy 并在 stats 里记一笔。
+    """按 `engine` 选引擎；zq / exp 出异常就退回 legacy 并在 stats 里记一笔。
 
     退而不崩是必须的：布局是所有下游（SVG / 导出 / 审计）的唯一入口，
     一个区域的几何把整张图弄崩，比排得丑严重得多。
     """
+    engine = str(p.get("engine") or "legacy").lower()
+    if engine == "exp":
+        # 实验引擎（V1.32 §5）：随时可删。它自己也可能退回 zq，这里只兜「它整个崩了」。
+        try:
+            return engine_exp.build(rooms, p)
+        except Exception as exc:                   # noqa: BLE001 - 兜底
+            p2 = dict(p)
+            p2["engine"] = "zq"                    # 先退 zq（zq 再崩会自己退 legacy）
+            res = _zq_or_legacy(rooms, p2)
+            res.setdefault("stats", {})["engine_fallback"] = "exp: %s" % exc
+            return res
+    return _zq_or_legacy(rooms, p)
+
+
+def _zq_or_legacy(rooms, p):
     engine = str(p.get("engine") or "legacy").lower()
     if engine != "zq":
         res = layout_mod.build(rooms, p)

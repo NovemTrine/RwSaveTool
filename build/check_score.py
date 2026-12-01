@@ -6,10 +6,15 @@
     1. 业力显示 = 存档 0 基 +1（White 8/10、Saint 2/10、Artificer 1/1、新战役 1/5）
     2. 分数：白猫基础分 / 击杀分 / **无通行证乘数**（v1.3.2 §28 起 total = round(base × saint)）
     3. 击杀页：没有「随身物品」、有环形图与滑块、Top N 合并「其他」
-    4. 概览页：重要珍珠搬到「收集品」小节
-    5. 全局解锁页：各战役统计表（总时长 / 存活占比 / 分数），不再有「数值 A/B」
-    6. 标签：好感度 / 击杀统计
+    4. 概览页：已无「收集品」卡片、无「随身物品」字样（收集内容 v1.3.2 整块下线，
+       见 `rw_gui.html` 里「原『收集』页的收集品内容已整块下线」那段注释）
+    5. 统计页：有「各战役统计」表、有数据行、不再有「数值 A/B」
+    6. 标签：只有 4 个（overview / regions / stats / other），旧的 collect / passages /
+       global / docs 已下线——`TAB_ALIAS` 只负责把旧配置里的 tab 映射过去
     7. 配置迁移：configVersion / killsTopN / tab 不含 items
+
+**第 2、4、5、6 条会自动判红**（`fails` 列表，非空即 exit 1）；其余各条是把页面读数
+打印出来给人看（`karma:` / `overview:` / `kills:` / `stats:` / `config:`），改了外观要自己核对。
 """
 
 from __future__ import annotations
@@ -119,10 +124,10 @@ def main() -> int:
                "sl.dispatchEvent(new Event('input',{bubbles:true}));}")
             time.sleep(0.6)
 
-            # ---- 收集页（v1.3.2：原「全局解锁」并入「收集」） ----
-            js("var tb=document.querySelector('[data-tab=\"collect\"]'); if(tb) tb.click();")
+            # ---- 统计页（v1.3.2：「收集页」「全局解锁页」都并入这里） ----
+            js("var tb=document.querySelector('[data-tab=\"stats\"]'); if(tb) tb.click();")
             time.sleep(1.2)
-            out["global"] = loads(js(
+            out["stats"] = loads(js(
                 "JSON.stringify((function(){"
                 "var body=document.getElementById('detail-body');"
                 "var txt=body.textContent;"
@@ -178,14 +183,39 @@ def main() -> int:
             fails.append(f"{name}: total={total} 应为 {want}（{base} × {saint}）")
         if "multiplier" in s:
             fails.append(f"{name}: 仍有 multiplier 字段（§28 应删）")
+
+    # ---- 概览页：收集内容已整块下线，不该再冒出「收集品」卡片 ----
+    ov = out.get("overview") or {}
+    if ov.get("hasPearlCard"):
+        fails.append("概览页又出现了「收集品」卡片（收集内容应已下线）")
+    if not ov.get("noItemWord"):
+        fails.append("概览页又出现了「随身物品」")
+
+    # ---- 界面结构：标签只剩 4 个（旧的 collect / passages / global / docs 已下线）----
+    want_tabs = ["overview", "regions", "stats", "other"]
+    tabs = out.get("tabs") or []
+    if tabs != want_tabs:
+        fails.append(f"标签应为 {want_tabs}，实际 {tabs}")
+
+    # ---- 统计页：表格在、有行、没有「数值 A/B」（这一条以前只打印不断言）----
+    st = out.get("stats") or {}
+    if not st.get("hasTable"):
+        fails.append("统计页没找到「各战役统计」表（标签没切过去？）")
+    if not st.get("rows"):
+        fails.append(f"统计页统计表没有数据行（rows={st.get('rows')}）")
+    if not st.get("noRawAB"):
+        fails.append("统计页又出现了「数值 A/B」")
+
     if fails:
-        print("分数口径 FAIL:", fails)
+        print("check_score FAIL:")
+        for line in fails:
+            print("  ✗", line)
         return 1
     print("分数口径 OK：total = round(base × saint)，已无通行证乘数")
     print("overview:", json.dumps(out.get("overview"), ensure_ascii=False))
     print("kills:", json.dumps(out.get("kills"), ensure_ascii=False))
     print("killsAll:", json.dumps(out.get("killsAll"), ensure_ascii=False))
-    print("global:", json.dumps(out.get("global"), ensure_ascii=False)[:400])
+    print("stats:", json.dumps(out.get("stats"), ensure_ascii=False)[:400])
     print("config:", json.dumps(out.get("config"), ensure_ascii=False))
     if out.get("errors"):
         print("js errors:", out["errors"][:3])

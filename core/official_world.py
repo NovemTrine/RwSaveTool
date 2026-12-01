@@ -23,6 +23,10 @@ from typing import Any
 
 from . import mod_importer
 
+# 雨世界的 Steam AppID。创意工坊目录是 steamapps/workshop/content/<appid>/<packid>，
+# 写死在这里而不是散落各处：312520 既是本体的 id，也是工坊内容的父目录名。
+RAINWORLD_APPID = "312520"
+
 
 # --------------------------------------------------------------------------
 # 游戏安装目录发现
@@ -86,6 +90,26 @@ def _libraries(steam_root: str) -> list[str]:
         if path and path not in out:
             out.append(path)
     return out
+
+
+def workshop_pack_dir(pack_id: str) -> str:
+    """按创意工坊 id 找模组目录，找不到返回空串。
+
+    为什么要单独有这一条：发布包里的 `region_data` 已经把本机绝对路径抹空
+    （`strip_local_paths`），只剩 `packId` 这个**标识**；用它反查工坊目录，
+    是发布包用户机器上唯一能自动命中的路径。
+    """
+    pid = str(pack_id or "").strip()
+    if not pid:
+        return ""
+    for steam_root in _steam_roots():
+        if not os.path.isdir(steam_root):
+            continue
+        for library in _libraries(steam_root):
+            cand = os.path.join(library, "steamapps", "workshop", "content", RAINWORLD_APPID, pid)
+            if os.path.isdir(cand):
+                return os.path.normpath(cand)
+    return ""
 
 
 def find_installations() -> list[dict]:

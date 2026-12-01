@@ -25,7 +25,7 @@
 ## 第一次使用
 
 1. **选存档** —— 启动后一般会自动找到存档；没找到就点「选择存档」，选
-   `C:\Users\你的用户名\AppData\LocalLow\Videocult\Rain World\sav`。
+   `C:\Users\<你的用户名>\AppData\LocalLow\Videocult\Rain World\sav`。
 2. **导入游戏数据** —— 这一步必须做。本工具**不附带任何游戏数据**，需要从你电脑上装的正版游戏里读一次：
    点「导入游戏原版数据」，选中游戏的安装目录（Steam 版一般是
    `...\steamapps\common\Rain World`），几秒后就会列出全部区域。

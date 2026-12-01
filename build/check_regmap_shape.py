@@ -58,7 +58,10 @@ from core import paths                      # noqa: E402
 from core.regmap import adapter             # noqa: E402
 from core.regmap import build_rooms         # noqa: E402
 
-WS = "D:/Projects/AI_Workspace/WorkBuddy_Workspace/2026-11-19-23-55-46"
+# 冻结 demo 的路径：只有 `--shots` 出基线图时才用到（评分本身不需要它）。
+# demo 不随仓库分发，所以从环境变量取——**别把本机路径写进代码**，换台机器会
+# 变成一条指向别人家硬盘的死路径，也会被提交带出去。
+WS = os.environ.get("RW_DEMO_DIR", "")
 NEAR_FRAC = 0.20                            # near 阈值 = 真值云团对角线 × 这个比例
 SHOT_CODES = ("UW", "HI", "CC", "MS", "GW", "WARA")
 SHOT_DIR = os.path.join(HERE, "_shots", "baseline")
@@ -310,6 +313,9 @@ def score(code, truth_mode="map", near_frac=NEAR_FRAC):
         "vote": "%d/%d" % (pos, neg),
         "overlaps": st.get("overlaps", 0),
         "unresolved": st.get("route_unresolved", 0),
+        # 原始 stats 一并带出来：`exp` 实验引擎的目标函数分解挂在 `stats.exp` 上，
+        # 对照脚本（`_exp_cmp.py`）要靠它比「穿房 / 交叉 / 门距」，不进 Markdown 报表。
+        "stats": st,
         "ms": int((time.time() - t0) * 1000),
     }
 
@@ -327,6 +333,9 @@ def all_codes():
 # ---------- 基线图 ----------
 
 def render_shots(codes=SHOT_CODES, target_w=1600):
+    if not WS or not os.path.isdir(WS):
+        print("跳过出图：未设置 RW_DEMO_DIR（冻结 demo 不随仓库分发；评分不受影响）")
+        return []
     if WS not in sys.path:
         sys.path.insert(0, WS)
     from region_map import render as demo_render   # 冻结的 demo，只借画法
@@ -508,7 +517,9 @@ def main(argv=None):
              summ["strong_med"]))
     print("≥95%% %d 区｜≥90%% %d 区｜<80%% %d 区｜总耗时 %.1f s"
           % (summ["ge95"], summ["ge90"], summ["lt80"], summ["ms"] / 1000.0))
-    print("报表 %s" % path)
+    # 打印相对路径：这个输出经常被重定向进 `build/_regmap_shape.out` 并随仓库提交，
+    # 打印绝对路径等于把本机工作目录写进版本库。
+    print("报表 %s" % os.path.relpath(path, ROOT).replace("\\", "/"))
     if shots:
         for code, info in shots:
             print("图 %-5s %s" % (code, info))

@@ -41,7 +41,7 @@ import os
 import re
 import sys
 
-# 盘符开头（D:\ / d:/）或 UNC（\\server\share）
+# 盘符开头（字母 + 冒号 + 斜杠）或 UNC（\\主机\共享）
 WIN_ABS = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\)")
 
 

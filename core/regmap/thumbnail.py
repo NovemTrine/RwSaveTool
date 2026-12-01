@@ -96,10 +96,11 @@ def runs(rows, mark="1"):
 # ---- 覆盖层（W1）----------------------------------------------------------
 # 地形只有「空/实心」两类，但一间房的性格全在**对象**上：管道从哪走、出口在哪、
 # 哪里能爬。这些在原版里是**一格一格的编号**，压进二进制就没了。
-# 这里把它们抽成一张独立的稀疏层，作息规则：
+# 这里把它们抽成一张独立的稀疏层。历史上曾经用过「一格一个字符、按优先级取最高类」的
+# 表示法（`over_grid()`），V1.24 №5 起已全部改成位掩码：一格可以同时是 `b` 和 `c`，
+# 也可以同时是 `b` 和 `B`——V1.25 №14 起杆子不再把底下的面顶掉。
+# 下面这条顺序现在只作**叠放说明**（谁盖谁），代码里不再按它把一格压成单值。
 #   x 出口(4) > d 巢穴(5) > k 生物通道(9) > p 管道(3) > b 杆子(1/2) > c 可攀爬(6) > s 斜面(2..15)
-# 这条**只给旧接口 `over_grid()`（一格一个字符）用**。真正的载荷走位掩码（见下），
-# 一格可以同时是 `b` 和 `c`——V1.25 №14 起杆子不再把底下的面顶掉。
 # 2026-11-21 修：原来 c 排在 b 前面，而杆子本来就贴在可攀爬墙面上，同格 `b+c` 极多
 # （HI 2081 格、UW 3567 格），杆子被整根吞掉——比纯 b 格（2075）还多，等于一半以上从没画出来。
 
@@ -107,8 +108,9 @@ def runs(rows, mark="1"):
 # 原来都并成 `b`，`_merge_blocks` 只做纵向合并，横杆会被上下粘成大矩形——
 # 4000% 下就是"一根根横梁变成一整片"。拆开后横杆逐行成段、只做横向游程。
 OVER_OF = {4: "x", 5: "d", 9: "k", 3: "p", 6: "c", 1: "b", 2: "B"}
+# 叠放顺序（谁该盖住谁）。**只作文档与对账口径**：代码按位掩码判断，不再"取最高类",
+# 所以这里没有 rank 表了（V1.3.3 W-04 删掉了 `over_grid()` 与它的 rank）。
 OVER_PRIORITY = ("x", "d", "k", "p", "b", "B", "c", "s")
-_OVER_RANK = {k: i for i, k in enumerate(OVER_PRIORITY)}
 
 # 送进载荷的类：出口 / 巢穴 / 生物通道 / 管道 / 可攀爬背景 / 竖杆 / 横杆 / 斜面。
 # 全部都要画（主人 2026-11-21 明确：杆子和背景也要）。代价是载荷比只画四类时大 2~3 倍，
@@ -140,6 +142,30 @@ def _settle(mask: int) -> int:
     return mask
 
 
+def covers(disp_bits: int, kind: str) -> bool:
+    """这一格的掩码**算不算画出了** `kind`（与 `_settle` 同一套压制规则）。
+
+    给对账脚本用：源里有一格的 `b`，显示格上是 `b` 算画出；是符号（出口/管道…）时
+    面让位也算画出（那是规则决定的，不是丢了）。
+
+        >>> covers(OVER_BITS["b"] | OVER_BITS["c"], "b")   # 同格 b+c
+        True
+        >>> covers(OVER_BITS["p"], "c")                    # 符号压面
+        True
+    """
+    bit = OVER_BITS.get(kind)
+    if not bit:
+        return False
+    if disp_bits & bit:
+        return True
+    if kind in ("c", "s"):
+        if disp_bits & _SYMBOL_BITS:
+            return True                     # 符号压面
+        if kind == "s" and disp_bits & OVER_BITS["c"]:
+            return True                     # c 压 s
+    return False
+
+
 def over_mask_grid(room):
     """把 `room.objs` 与斜面摊成「一格一个位掩码」的覆盖网格（下标空间同 `cells`）。"""
     w, h, cells = room.w, room.h, room.cells
@@ -165,29 +191,8 @@ def over_mask_grid(room):
     return grid
 
 
-def over_grid(room):
-    """旧接口（`build/check_regmap_color.py` 还在用）：一格一个字符，按优先级取最高类。
-
-    №5 之后载荷走 `over_mask_grid`（一格多 kind），这里只保留给旧脚本，
-    **不要**拿它做新的判断——它会丢掉 b/B 同格的信息。
-    """
-    grid = [0] * (room.w * room.h)
-    mask = over_mask_grid(room)
-    for i, bits in enumerate(mask):
-        if not bits:
-            continue
-        best, best_rank = "0", 99
-        for k in MAP_KINDS:
-            if bits & OVER_BITS[k]:
-                r = _OVER_RANK.get(k, 99)
-                if r < best_rank:
-                    best, best_rank = k, r
-        grid[i] = best
-    return grid
-
-
 def crop_size(room, bbox=None):
-    """覆盖层的**源格**尺寸 `(bx0, by0, bw, bh)`——`to_over_rows` 与 `prepare` 共用一套口径。
+    """覆盖层的**源格**尺寸 `(bx0, by0, bw, bh)`——`to_over_mask_rows` 与 `prepare` 共用一套口径。
 
     为什么要单独拿出来：显示格比源格细时（高清层 density=4，见 `svg._copy_groups`），
     一根 1 格厚的管子会被复制成 2 个显示行，绘图那侧必须知道「源格有几行几列」
@@ -237,27 +242,6 @@ def to_over_mask_rows(room, tw, th, y_flip=False, bbox=None):
             line.append(_settle(acc))
         rows.append(line)
     return rows
-
-
-def to_over_rows(room, tw, th, y_flip=False, bbox=None):
-    """旧接口：掩码行 → 字符行（按优先级取最高类）。只给旧脚本/调试用。"""
-    rows = to_over_mask_rows(room, tw, th, y_flip, bbox)
-    out = []
-    for line in rows:
-        chars = []
-        for bits in line:
-            if not bits:
-                chars.append("0")
-                continue
-            best, best_rank = "0", 99
-            for k in MAP_KINDS:
-                if bits & OVER_BITS[k]:
-                    r = _OVER_RANK.get(k, 99)
-                    if r < best_rank:
-                        best, best_rank = k, r
-            chars.append(best)
-        out.append("".join(chars))
-    return out
 
 
 def _mask_runs(rows, bit):
