@@ -4,7 +4,7 @@
   1. 房间数：White 60、Spear 76、Artificer 75（Artificer 比旧版多 1 座 `GATE_DS_GW`
      —— 改写把它接回主图，清单必须跟着有它，否则"地图多一座门"）；
   2. 13 条改写边真的连上了（两端都在集合里，且互相在邻接表里）；
-  3. 没有 0 度节点、主连通块 ≥ 60 间（修前 Spear 47 可达 / 10 块、Artificer 22 可达 / 11 块）；
+  3. 没有 0 度房间；官方房全部落在主块（门口在别区的桩、模组结构性孤岛另算）；
   4. `GW_*` 命名空间里没有悬空邻居（指向别的区域的门不算，那是正常的跨区边）；
   5. White 一位不动（60 / 66 / 0 改写）—— 改写只对 Artificer,Spear 生效。
 
@@ -64,7 +64,35 @@ def official_names():
     return out
 
 
+def cross_region_rooms():
+    """有邻居落在 GW 之外的房号（门口在别的区域）。
+
+    这些房间在本区天然是"半个桩"：它们的通路要走出 GW 才算走完，
+    所以不能要求它们进主块（`GW_PA01` / `GATE_GW_PA` / `GATE_GW_FR` 都是这一类）。
+    判据直接读 `connections`，不依赖"这次点了哪些来源"——旧的写法把桩名写死成 4 个房号，
+    来源一换（2026-12-03 恢复全量来源）就立刻失真。
+    """
+    path = os.path.join(ROOT, "region_data", "GW.json")
+    with open(path, encoding="utf-8") as fh:
+        data = json.load(fh)
+    all_names = set()
+    for layer in data.get("layers") or []:
+        for room in layer.get("rooms") or []:
+            if room.get("name"):
+                all_names.add(str(room["name"]).upper())
+    out = set()
+    for layer in data.get("layers") or []:
+        for room in layer.get("rooms") or []:
+            name = str(room.get("name") or "").upper()
+            for peer in room.get("connections") or []:
+                if peer and str(peer).upper() not in all_names:
+                    out.add(name)
+                    break
+    return out
+
+
 KNOWN = official_names()
+CROSS = cross_region_rooms()
 
 SETS = r"""(function(sc){
   var s=window.__rwTest.roomSets('GW', sc, true); if(!s) return JSON.stringify({});
@@ -117,7 +145,7 @@ def main() -> int:
 
     def biggest(nodes):
         adj = {n["name"]: set(n["nb"]) for n in nodes}
-        seen, best = set(), 0
+        seen, best, best_comp = set(), 0, set()
         for start in adj:
             if start in seen:
                 continue
@@ -129,8 +157,9 @@ def main() -> int:
                 comp.add(cur)
                 stack.extend(t for t in adj.get(cur, ()) if t not in comp)
             seen |= comp
-            best = max(best, len(comp))
-        return best
+            if len(comp) > best:
+                best, best_comp = len(comp), comp
+        return best, best_comp
 
     def worker():
         time.sleep(2.5)
@@ -231,10 +260,27 @@ def main() -> int:
                                   if n["deg"] == 0 and n["name"].startswith("GATE_"))
                 check(not iso_room, f"{sc}：没有孤立的房间（门另算）",
                       f"孤立房={iso_room[:5]}，孤立门 {len(iso_gate)} 座")
-                comp = biggest(nodes)
-                # 不要求"全图一块"：`*_PAST` 那侧有几个小簇只经**别的区域**（DS/HI 的门）
-                # 与主图相连，在图上是独立分量，这是对的。只要求主块够大 —— 修前是 40 + 22。
-                check(comp >= 60, f"{sc}：主连通块够大", f"最大块 {comp} / {len(nodes)} 间")
+                comp, main = biggest(nodes)
+                # **官方房号必须全在主块里。**
+                # 不能写成 `comp == len(nodes)`：GW 里有两类合理的"不在主块"——
+                #   a) 门口在别的区域（`CROSS`，如 `GATE_GW_PA` 的对端在 PA 区），
+                #      通路本来就要走出 GW 才走完；
+                #   b) 模组层的结构性孤岛（`GW_HANG` / `GW_A_CON3` / `GW_PASTMLE0x` …），
+                #      拓扑里度数为 0，后端按 structuralIsland 单独处理，与本区主图无关。
+                # 真正要守的是"官方房间不许掉队"——9 条改写落错门时，掉队的正是
+                # `GW_B01_PAST` / `GW_B09_PAST` / `GW_A11_PAST` 这些官方房。
+                present = {n["name"] for n in nodes}
+                must = (KNOWN - CROSS) & present
+                # 已知的独立缺陷（与条件改写无关，2026-12-03 定案"先不管"）：
+                # Artificer 的地图变体 74 间不含 `GATE_GW_SL`，而 `GW_S04` 全库只有这
+                # 一条边 → 拓扑里 0 度。属「变体集合不收门」（16 个变体组合）那个议题。
+                # 留一个具名例外，别让它把整条断言一直染红；修好变体表后删掉这行。
+                gap = {"Artificer": {"GW_S04"}}.get(sc, set())
+                must -= gap
+                left = sorted(n for n in must if n not in main)
+                check(not left, f"{sc}：官方房都在主块", f"掉队 {left[:6]}")
+                check(must <= main, f"{sc}：主块覆盖全部官方房",
+                      f"主块 {comp} 间，官方房 {len(must)} 间，缺 {sorted(must - main)[:6]}")
                 js("var b=document.getElementById('modal-close'); if(b) b.click();")
                 time.sleep(0.6)
         except Exception as exc:  # noqa: BLE001

@@ -64,6 +64,14 @@ ISSUE_TEXT = {
     "room-missing": "改写的房间不在本层",
 }
 
+# 模组作者自己的单向写法：改写把 A 指到 B，但 B 那边（它自己的 world 文件里）本来就没指回 A。
+# 落点本身是空口、没有顶掉任何真实边，属于**数据源不对称**，不是落点错位。
+# 2026-12-03 项目所有者确认：这类由模组作者负责，本工具不修，登记后只提示、不判红。
+# 加新条目前先确认三件事：落点是空口、对端确实缺这条边、不是本工具改写造成的。
+KNOWN_ONE_WAY = {
+    ("GW_4B", "GW_C02_PAST"),         # mod:District4B
+}
+
 
 def _upper(value) -> str:
     return str(value or "").strip().upper()
@@ -170,13 +178,13 @@ def check_layer(layer: dict, sim: bool, verbose: bool):
     """返回 (issues, 统计)。统计只记数字型改写，用于汇总表。"""
     links = layer.get("conditionalLinks") or []
     if not links:
-        return [], {"links": 0, "numeric": 0, "legacy": 0, "skip": 0,
+        return [], {"links": 0, "numeric": 0, "legacy": 0, "skip": 0, "known": 0,
                     "asym0": 0, "asym1": 0}
 
     conns = room_slots(layer)
     if not conns:
         # 只是"地图矩形 + 改写声明"的骨架层（同内容常在 official: 与 mod: 各存一份）
-        return [], {"links": 0, "numeric": 0, "legacy": 0, "skip": 0,
+        return [], {"links": 0, "numeric": 0, "legacy": 0, "skip": 0, "known": 0,
                     "asym0": 0, "asym1": 0}
     before = asym_edges(conns)
     work = {k: list(v) for k, v in conns.items()}
@@ -186,6 +194,7 @@ def check_layer(layer: dict, sim: bool, verbose: bool):
     numeric = 0
     legacy = 0
     skip = 0
+    known = 0
     by_room = {}
     for link in links:
         room = _upper(link.get("room"))
@@ -232,6 +241,9 @@ def check_layer(layer: dict, sim: bool, verbose: bool):
     _iss2, plan = apply_links(work, conns, links, sim)
     after = asym_edges(work)
     for edge in sorted(after - before):
+        if edge in KNOWN_ONE_WAY:
+            known += 1                    # 模组作者自己的单向写法，已登记
+            continue
         issues.append({"kind": "asym", "room": edge[0], "to": edge[1]})
 
     if verbose:
@@ -241,7 +253,8 @@ def check_layer(layer: dict, sim: bool, verbose: bool):
                    item["was"] or "空", item["to"]))
 
     return issues, {"links": len(links), "numeric": numeric, "legacy": legacy,
-                    "skip": skip, "asym0": len(before), "asym1": len(after)}
+                    "skip": skip, "known": known,
+                    "asym0": len(before), "asym1": len(after)}
 
 
 def main() -> int:
@@ -287,7 +300,7 @@ def main() -> int:
 
         seen = set()
         region_issues, stat = [], {"links": 0, "numeric": 0, "asym0": 0, "asym1": 0,
-                                   "legacy": 0, "skip": 0, "off": 0}
+                                   "legacy": 0, "skip": 0, "known": 0, "off": 0}
         for layer in data.get("layers") or []:
             if not layer.get("conditionalLinks"):
                 continue
@@ -298,7 +311,7 @@ def main() -> int:
             if layer_off and not args.all_sources:
                 stat["off"] += len(issues)
                 continue
-            for key in ("links", "numeric", "legacy", "skip", "asym0", "asym1"):
+            for key in ("links", "numeric", "legacy", "skip", "known", "asym0", "asym1"):
                 stat[key] += one[key]
             for issue in issues:
                 # 同一份改写常被多个层各登记一次（official: 与 mod: 同内容），去重后再报
@@ -330,6 +343,10 @@ def main() -> int:
     skip_n = sum(stat.get("skip", 0) for _c, stat, _b in rows)
     if skip_n:
         print("  ! %d 条 old 改写写成 `DISCONNECTED`（模组占位写法），没有可定位的槽，已跳过。" % skip_n)
+    known_n = sum(stat.get("known", 0) for _c, stat, _b in rows)
+    if known_n:
+        print("  · %d 条已登记的模组单向写法（%s）：落点是空口，只是对端没指回来，不判红。"
+              % (known_n, "、".join("%s→%s" % e for e in sorted(KNOWN_ONE_WAY))))
     legacy_n = sum(stat.get("legacy", 0) for _c, stat, _b in rows)
     if legacy_n:
         print("  ! %d 条数字型改写是旧数据（没有 n 字段）：只能验「落点是不是空口」，"

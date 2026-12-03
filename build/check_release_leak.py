@@ -167,7 +167,7 @@ def main(argv=None) -> int:
         n, hits, weak, bad = scan_zip(path)
     else:
         base = args.target or os.path.join(
-            ROOT, "release", "RwSaveTool-v1.3.3-win64-20261201")
+            ROOT, "release", "RwSaveTool-v1.3.4-win64-20261203")
         n, hits, weak, bad = scan_dir(base)
 
     print("扫描 %d 个条目" % n)

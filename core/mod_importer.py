@@ -227,12 +227,14 @@ def parse_conditional(text: str) -> tuple[dict[str, dict], list[dict]]:
       → `{房间名大写: {exclusive, hidden, story}}`，语义与旧实现一致。
 
     **连接改写**（四列，schema 5 起）：
-      `Artificer,Spear : GW_S01 : GW_A06 : GW_PIPE04`
-      → 在 Artificer/Spear 下，GW_S01 通往 GW_A06 的那个出口改接 GW_PIPE04。
+      `Artificer,Spear : GW_S01 : 2 : GW_PIPE04`
+      → 在 Artificer/Spear 下，把 GW_S01 **第 2 个空口**接到 GW_PIPE04。
       两种写法都认：
-        · `room : N : X`      —— N 是游戏里的 **1 基**出口号，这里落成 0 基 `exit`；
+        · `room : N : X`      —— N 是「本房第几个空口」（1 基），**不是出口号**；
+                                这里只记 `n`，真实下标要等 `connections` 定稿后由
+                                `resolve_conditional_slots()` 换算（见该函数的说明）；
         · `room : 房号 : X`   —— 用 `old` 记原目标，消费侧按 `connections` 查下标；
-        · `X == DISCONNECTED` —— 断开这条连接。
+        · `X == DISCONNECTED` —— 断开这条连接（这一型的 N 仍是**绝对槽号**）。
       **顺序必须保留**：同一出口可能被改两次，后写的生效；所以返回 list，不排序不去重。
 
     **一个条件名可以是逗号分隔的一组角色**（`Artificer,Spear : …`，语义是「其中任一」）。
@@ -289,11 +291,70 @@ def parse_conditional(text: str) -> tuple[dict[str, dict], list[dict]]:
             continue
         link: dict = {"actors": names, "room": room, "to": to}
         if mid.isdigit():
-            link["exit"] = max(0, int(mid) - 1)     # 游戏 1 基 → 数据 0 基
+            # 原文数字 = 「本房第几个空口」，1 基。**不在这里换算成下标**：
+            # 门的槽位表要等 attach_exits() 跨区域合并后才是最终那张，提前算会按半张表定位。
+            try:
+                link["n"] = int(mid)
+            except ValueError:
+                continue
         else:
             link["old"] = mid
         links.append(link)
     return out, links
+
+
+def resolve_conditional_slots(links: list[dict], rooms: list[dict]) -> list[dict]:
+    """把改写的 `n`（第几个空口）换算成 `connections` 的真实下标，**原地**改 `links`。
+
+    为什么必须在这里做（而不是 `parse_conditional()` 里）：
+      门的 `connections` 是**跨区域合并**出来的（`attach_exits()` 把同名门在各区各包声明的
+      槽位逐槽拼成一张表）。解析单个 world 文件时看到的只是"这一侧"的半张表，
+      拿它数空口会数错。所以本函数只在 `rooms[].connections` 定稿后调用。
+
+    三条规则（每一条都有实测反例，见《GW条件连接管口错位核查_v1.3.4》§10.2）：
+
+      1. **空口列表取改写前的静态快照**。不能"填一个少一个"地边改边数：
+         `GW_B06_PAST` 两个空口配 `1/2` 两条改写，动态消费会让第二条落空。
+      2. **第 N 个空口不存在就整条丢弃并记账**，绝不猜。典型是 `GATE_GW_FR : 2`
+         但合并后只剩 1 个空口（两侧世界文件对同一个门的槽位数不一致）。
+      3. **`to == DISCONNECTED` 的拆边型仍按绝对下标**（`n - 1`）：它删的是
+         已经占用的槽，不是在填空口；这一型不做任何语义变更。
+
+    `rooms` 用"房号 → {connections}"的列表即可（本层房间，不必是全局合并结果）。
+    返回**丢弃清单**（每条附 `reason`），由调用方挂到 `conditionalLinksDropped` 上报。
+    """
+    by_name = {str(r.get("name") or "").strip().upper(): r for r in (rooms or [])}
+    bad: list[dict] = []
+    for link in links or []:
+        n = link.get("n")
+        if n is None:
+            continue                      # old 房号型：消费侧按 connections.index(old) 查
+        room = str(link.get("room") or "").strip().upper()
+        to = str(link.get("to") or "").strip().upper()
+        if to == "DISCONNECTED":
+            # 规则 3：保持旧语义（绝对槽号），越界也不丢——消费侧本来就会忽略越界项
+            link["exit"] = max(0, int(n) - 1)
+            continue
+        conns = (by_name.get(room) or {}).get("connections") or []
+        if room not in by_name:
+            bad.append({"actors": list(link.get("actors") or []), "room": room,
+                        "to": to, "n": int(n), "reason": "room-missing",
+                        "nulls": 0, "slots": 0})
+            link["_drop"] = True
+            continue
+        # 规则 1：一次性取快照，后面所有改写都对着它定位
+        nulls = [i for i, c in enumerate(conns) if c is None]
+        if not (1 <= int(n) <= len(nulls)):
+            # 规则 2：宁可丢，也不落到别人家门口
+            bad.append({"actors": list(link.get("actors") or []), "room": room,
+                        "to": to, "n": int(n),
+                        "reason": "no-such-null-slot",
+                        "nulls": len(nulls), "slots": len(conns)})
+            link["_drop"] = True
+            continue
+        link["exit"] = nulls[int(n) - 1]
+    links[:] = [x for x in (links or []) if not x.pop("_drop", False)]
+    return bad
 
 
 def parse_map_image(text: str) -> dict[str, list[int]]:
@@ -1054,6 +1115,10 @@ def import_mod(
     report("整理结果", 95, f"{len(regions)} 个区域")
     # 出口编号：必须在所有区域收集完之后做（门房间要跨区域合并槽位）
     exit_stats = attach_exits(regions, region_dirs)
+    # **不在这里换算条件改写的落点**：一次导入只看得到一个模组的房间，而改写引用的房间
+    # 常常住在别的层（`Saint : GW_PA01 : 1 : GATE_GW_FR` 的 GW_PA01 就不在本层）。
+    # 落点统一在 `region_store` 把该区域**所有层拼齐之后**算（见 `resolve_links_in_layers`）。
+    link_stats = {"links": sum(len(r.get("conditionalLinks") or []) for r in regions)}
     # 业力门槛（V1.24 №8）：模组自己有 `world/gates/locks.txt` 就顺手烘焙进数据；
     # 没有就留空——房间卡显示「业力门（无数据）」，不去猜。
     locks = read_gate_locks(*[d for r in regions
@@ -1069,5 +1134,6 @@ def import_mod(
         "warnings": warnings,
         "multi": info["kind"] == "multi",
         "exitStats": exit_stats,
+        "conditionalLinks": link_stats,
         "gateKarma": {"gates": len(locks), "rooms": karma_stats},
     }

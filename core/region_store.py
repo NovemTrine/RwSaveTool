@@ -219,6 +219,14 @@ def _normalize(data: dict) -> dict:
                 exit_idx = None
             old = str(item.get("old") or "").strip().upper() or None
             entry = {"actors": actors, "room": room, "to": to}
+            # `n`（原文的「第几个空口」）必须原样留着：新旧数据的 `exit` 同名不同义，
+            # 少了 `n` 就分不清"这条是按新口径算的"还是"旧数据里的绝对下标"。
+            raw_n = item.get("n")
+            if raw_n is not None:
+                try:
+                    entry["n"] = int(raw_n)
+                except (TypeError, ValueError):
+                    pass
             if exit_idx is not None:
                 entry["exit"] = exit_idx
             elif old:
@@ -230,6 +238,14 @@ def _normalize(data: dict) -> dict:
             layer["conditionalLinks"] = clean
         else:
             layer.pop("conditionalLinks", None)
+        # 导入时因"第 N 个空口不存在"被丢弃的改写：留着给界面/回归看，别悄悄没了
+        dropped = layer.get("conditionalLinksDropped")
+        if isinstance(dropped, list) and dropped:
+            layer["conditionalLinksDropped"] = [
+                dict(x) for x in dropped if isinstance(x, dict)
+            ]
+        else:
+            layer.pop("conditionalLinksDropped", None)
     # 排序：official 在前，其余按 order / id
     data["layers"].sort(key=lambda l: (0 if l.get("kind") == "official" else 1,
                                        int(l.get("order") or 0), str(l.get("id") or "")))
@@ -493,6 +509,9 @@ def save_region(region: dict, force: bool = False) -> dict:
     existing = _normalize(_read_json(_region_path(code)) or {"code": code})
     layers = [l for l in existing.get("layers") or [] if l.get("id") != new_layer["id"]]
     layers.append(new_layer)
+    # 条件改写的落点：**在这里换算**，因为到这一步该区域的所有层才齐
+    # （改写引用的房间常常住在别的层：`GW_PA01` 就不在 far_shore 那一层里）。
+    resolve_links_in_layers(layers)
 
     record = {
         "schema": SCHEMA,
@@ -521,6 +540,49 @@ def save_region(region: dict, force: bool = False) -> dict:
         "stats": new_layer.get("stats"),
         "path": _region_path(code),
     }
+
+def merged_connections(layers: list[dict]) -> dict[str, list]:
+    """按层序合并出每间房**最终生效**的 `connections`（高 order 的非空值覆盖低层）。
+
+    口径必须和 `regmap.model._merge_layers()` 一致：同一个房号在多层出现时，
+    后装配的那层说了算。条件改写的"第 N 个空口"只能对着这张表数，
+    对着单层的半张表数会数错（门房尤其明显：槽位是跨区域合并出来的）。
+    """
+    out: dict[str, list] = {}
+    for layer in sorted(layers or [], key=lambda L: int(L.get("order") or 0)):
+        for room in layer.get("rooms") or []:
+            if not isinstance(room, dict):
+                continue
+            conns = room.get("connections")
+            if conns:
+                out[str(room.get("name") or "").strip().upper()] = list(conns)
+    return out
+
+
+def resolve_links_in_layers(layers: list[dict]) -> int:
+    """把各层 `conditionalLinks` 的 `n`（第几个空口）换算成真实槽位下标。
+
+    只在**该区域所有层都拼好之后**调用（`save_region` 的落盘前一步），返回丢弃条数。
+    幂等：已经有 `exit` 的（旧数据 / 上次算过的）原样跳过，重复调用不会漂移。
+    """
+    from .mod_importer import resolve_conditional_slots   # 避免顶层循环依赖
+
+    merged = merged_connections(layers)
+    rooms = [{"name": name, "connections": conns} for name, conns in merged.items()]
+    dropped = 0
+    for layer in layers or []:
+        links = layer.get("conditionalLinks") or []
+        if not links:
+            layer.pop("conditionalLinksDropped", None)
+            continue
+        bad = resolve_conditional_slots(links, rooms)
+        if bad:
+            layer["conditionalLinksDropped"] = bad
+            dropped += len(bad)
+        else:
+            layer.pop("conditionalLinksDropped", None)
+    return dropped
+
 
 def save_regions(regions: list[dict], force: bool = False) -> dict:
     saved, failed, needs = [], [], []

@@ -18,7 +18,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from core.mod_importer import parse_conditional  # noqa: E402
-from core.region_store import SCHEMA, _normalize  # noqa: E402
+from core.region_store import SCHEMA, _normalize, resolve_links_in_layers  # noqa: E402
 
 
 def world_files(layer: dict) -> list[str]:
@@ -91,18 +91,33 @@ def main(argv) -> int:
             continue
         dirty = False
         rows = []
-        for layer in data.get("layers") or []:
-            links = links_of(layer)
-            old = layer.get("conditionalLinks") or []
-            if links:
-                rows.append("      %-24s %d 条" % (layer.get("id"), len(links)))
-            if links and not same(links, old):
-                layer["conditionalLinks"] = links
-                dirty = True
-            elif not links and old:
+        layers = data.get("layers") or []
+        # 先解析出每层的 links（带 `n`，还没有 `exit`），再**统一**换算落点：
+        # 换算必须对着「该区所有层合并后的 connections」，单层视角会把跨层的房间判成不存在
+        # （`Saint : GW_PA01 : 1 : GATE_GW_FR` 里 GW_PA01 就不在 far_shore 那层）。
+        parsed: dict[int, list] = {}
+        old_snapshot: dict[int, list] = {}
+        for index, layer in enumerate(layers):
+            parsed[index] = links_of(layer)
+            old_snapshot[index] = list(layer.get("conditionalLinks") or [])
+            if parsed[index]:
+                layer["conditionalLinks"] = parsed[index]
+            else:
                 layer.pop("conditionalLinks", None)
+        dropped_n = resolve_links_in_layers(layers)
+        for index, layer in enumerate(layers):
+            links = parsed[index]
+            old = old_snapshot[index]
+            bad = layer.get("conditionalLinksDropped") or []
+            if links:
+                rows.append("      %-24s %d 条%s"
+                            % (layer.get("id"), len(links),
+                               ("，丢弃 %d" % len(bad)) if bad else ""))
+            if not same(layer.get("conditionalLinks") or [], old):
                 dirty = True
             total += len(links)
+        if dropped_n:
+            pass                          # 明细已在各层 conditionalLinksDropped 里
         if data.get("schema") != SCHEMA:
             data["schema"] = SCHEMA
             dirty = True
