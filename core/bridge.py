@@ -53,7 +53,7 @@ _render_gate = threading.Lock()
 # (区域, 战役, 参数摘要) 做内存缓存——同参数再打开应当 < 50 ms。
 _regmap_gate = threading.Lock()
 _regmap_cache: "OrderedDict[str, dict]" = OrderedDict()
-_REGMA_CACHE_MAX = 6
+_REGMA_CACHE_MAX = 8
 
 # SVG 是字符串，单区 0.4–1.5 MB；只留最近 3 个，命中时省下 1 s 的拼串
 _regmap_svg_cache: "OrderedDict[str, dict]" = OrderedDict()
@@ -84,7 +84,7 @@ _REGMA_RAW_MAX = 1
 #      筛选口径本来就进 key，但这次「哪些层算来源」的语义变了，索性一起把版本推上去）。
 # 17 = v1.3.3（W-08：zq 引擎对齐阶段不再顶开重叠 → 每个区的房间坐标都变了。
 #      布局变了而版本没变的话，F5 之后内存缓存还会把旧 SVG 端上来）。
-_REGMA_RENDER_V = 17
+_REGMA_RENDER_V = 19
 
 
 def _room_colors(code: str, geo: dict, region: dict | None) -> dict | None:
@@ -199,6 +199,15 @@ def _room_set_sig(code: str) -> str:
     return hashlib.sha1("\n".join(parts).encode("utf-8")).hexdigest()[:12]
 
 
+def _hide_sig(names) -> str:
+    """隐藏集的指纹（P2）。`hide` 可能有上百个房号，进缓存键只留这 12 位。"""
+    import hashlib
+    if not isinstance(names, (list, tuple, set)):
+        return ""
+    body = "\n".join(sorted({str(x).strip().upper() for x in names if str(x).strip()}))
+    return hashlib.sha1(body.encode("utf-8")).hexdigest()[:12] if body else ""
+
+
 def _regmap_key(code: str, slugcat: str, opts: dict | None) -> str:
     # `_REGMA_RENDER_V` 也进 key：页面 F5 重载时 Python 进程还活着，内存缓存不会清，
     # 不带版本号就会出现"改了画法、页面上还是旧图"。
@@ -207,7 +216,12 @@ def _regmap_key(code: str, slugcat: str, opts: dict | None) -> str:
     if isinstance(flt, dict) and flt.get("sig"):
         # `off` 换成**房间表指纹**（`sig` 本来就在 flt 里，这里只是把 off 摘掉）。
         # `flt` 原件仍会传给 `load_region`，只是不再整份进 key。
-        o["flt"] = {k: v for k, v in flt.items() if k != "off"}
+        f2 = {k: v for k, v in flt.items() if k != "off"}
+        # P2：隐藏集换成指纹。它决定**几何**（剔掉后重排），必须进 key；
+        # 但上百个房号整串进 key 会让 LRU 的键长得离谱，只留指纹。
+        if "hide" in f2:
+            f2["hide"] = _hide_sig(f2["hide"])
+        o["flt"] = f2
     return json.dumps({"c": str(code).upper(), "s": str(slugcat or "").upper(),
                        "o": o, "v": _REGMA_RENDER_V},
                       sort_keys=True, default=str)
@@ -250,10 +264,21 @@ def _regmap_filters(code: str, slugcat: str) -> dict:
 
 
 def _regmap_opts(code: str, slugcat: str, opts: dict | None) -> dict:
-    """把筛选口径叠进 `opts`（已带就不重复算：`regmap_svg` 会转手调 `regmap_map`）。"""
+    """把筛选口径叠进 `opts`（已带就不重复算：`regmap_svg` 会转手调 `regmap_map`）。
+
+    `opts["hide"]`（P2）= 前端要求**不参与布局**的房号。它是第四类筛选，与
+    `off/role/strict/ex` 一样送进装配层：布局、连线、画布都按剩下的房间算，
+    而不是画完再 `display:none`（那样会留洞、留线头，见 V1.35 §1.2）。
+    """
     out = dict(opts or {})
     if "flt" not in out:
         out["flt"] = _regmap_filters(code, slugcat)
+    hid = out.pop("hide", None)
+    if isinstance(hid, (list, tuple, set)):
+        hid = sorted({str(x).strip().upper() for x in hid if str(x).strip()})
+        # 拷一份再写：`flt` 可能是调用方传进来的字典，别就地改
+        out["flt"] = dict(out["flt"], hide=hid)
+        out["hideN"] = len(hid)
     return out
 
 

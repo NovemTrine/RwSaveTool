@@ -784,6 +784,8 @@ def build_svg(layout, width=2400, pad=14, colors=None, labels=False, frames=Fals
             ".regmap-svg .fr{display:none;fill:none;stroke:var(--rg-seen,%s);stroke-width:1.2;"
             "stroke-opacity:.5;vector-effect:non-scaling-stroke}"
             ".regmap-svg .rm.seen .fr{display:block}"
+            # 不可达（A-07）/ 其他房间（A-09）没有自己的 CSS：P2 起它们**不进布局**，
+            # 图上连 `<g>` 都不生成 —— 「藏」既不靠 class，也不靠 `display:none`。
             # 大门（V1.24）：虚线框。颜色跟着「门点」走（`--rg-door`），不新开一个面板色，
             # 这样换配色方案时门框与门点始终是一套。
             ".regmap-svg .rm.gate .gt{fill:none;stroke:var(--rg-door,%s);stroke-width:1.3;"
@@ -842,6 +844,7 @@ def build_svg(layout, width=2400, pad=14, colors=None, labels=False, frames=Fals
         ch = ph / max(1, n["thumbH"])
         name = n["name"]
         gate = bool(n.get("gate"))
+        # 归档/不可达房不进布局（P2），图上没有它们的 `<g>`，所以不再有 `struct-*` class。
         cls = "rm" + (" iso" if n.get("isolated") else "") + (" gate" if gate else "")
         # 底色按**这间房所在的子区域**下发：CSS 变量写在 `<g>` 的行内 style 上，
         # 下面的 `fill:var(--rg-air,…)` / `var(--rg-c,var(--rg-cg,…))` 自然继承，不用包层。

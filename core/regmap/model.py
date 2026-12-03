@@ -77,6 +77,11 @@ def room_owners(name):
     return None
 
 
+# A-09：剧情 / 梦境 / 过去世界的房号约定。与前端 `STRUCTURAL_STORY` 同一条正则，
+# 改一处必须改两处（`check_map_unreach` 会盯这条一致性）。
+_STRUCTURAL_STORY = re.compile(r"PAST|DREAM|^PV_END")
+
+
 class Room(object):
     """一间房：尺寸、出口、摄像机、地形网格。坐标约定见下。
 
@@ -95,7 +100,8 @@ class Room(object):
 
     __slots__ = ("name", "w", "h", "exits", "cameras", "cells", "objs",
                  "sub", "map_rect", "world", "order", "kind", "path",
-                 "variant_of", "is_variant", "is_gate", "eff", "tags")
+                 "variant_of", "is_variant", "is_gate", "eff", "tags",
+                 "structural")
 
     def __init__(self, name, w, h):
         self.name = name
@@ -116,6 +122,7 @@ class Room(object):
         self.is_gate = False     # 大门房（V1.24：会画进区域图，样式与房间不同）
         self.eff = None          # 有效区包围盒缓存，(x0,y0,x1,y1)；见 effective_bbox
         self.tags = ()           # 房间标签，见 `_room_tags`（W4 标注用）
+        self.structural = None   # A-09：'story' / 'role'，非空 = 不进程「正常房间」那一栏
 
     def camera_count(self):
         return len(self.cameras)
@@ -628,6 +635,11 @@ def load_region(region_json, index_json=None, campaign=None, parser=None,
     flt = filters if isinstance(filters, dict) else None
     off = {str(x) for x in (flt or {}).get("off") or []}
     layers = [L for L in all_layers if _layer_kept(L, off, campaign)]
+    # schema 5 条件改写：只取**生效层**的（熄掉的来源不该再把它的规则带进来），
+    # 层序与房间装配一致（`all_layers` 已按 order 排序），层内保持原文顺序。
+    links: list[dict] = []
+    for layer in layers:
+        links.extend(layer.get("conditionalLinks") or [])
     # 目录候选要**跨层回退**：高层的同名房间经常只是「改了几个字段」，房间 .txt 仍
     # 躺在官方目录里。只在高层自己的 roomsDirs 里找，会平白丢掉一半房间。
     # 这里用**全量层**：被熄灭的来源也可能揣着别的层要用的房间文件。
@@ -718,7 +730,7 @@ def load_region(region_json, index_json=None, campaign=None, parser=None,
     gate_out = 0
     if flt:
         rooms, dropped, gate_out = _filter_rooms(rooms, merged, merged_all, keep_all,
-                                                 variant_of_all, filters)
+                                                 variant_of_all, filters, links=links)
         # 「因为来源被熄灭而根本没装进来」的房间也记一笔，否则
         # `rooms_total - len(rooms)` 会对不上 `dropped` 的合计（界面上要能自洽）
         dropped["source"] = max(0, len(keep_all) - len(keep))
@@ -742,7 +754,7 @@ def load_region(region_json, index_json=None, campaign=None, parser=None,
     if gates_off:
         gone = set(gates_off)
         rooms = [r for r in rooms if r.name not in gone]
-    dropped = dropped or {"source": 0, "exclusive": 0, "hidden": 0, "manual": 0, "role": 0}
+    dropped = dropped or {"source": 0, "exclusive": 0, "hidden": 0, "manual": 0, "role": 0, "structural": 0, "hide": 0}
     dropped["gate"] = len(gates_off) + len(gate_missing)
 
     hidden = sorted(set(merged) - keep)
@@ -757,7 +769,7 @@ def load_region(region_json, index_json=None, campaign=None, parser=None,
         "nameZh": zh,
         "rooms": rooms,
         "rooms_total": len(keep_all),
-        "dropped": dropped or {"source": 0, "exclusive": 0, "hidden": 0, "manual": 0, "role": 0},
+        "dropped": dropped or {"source": 0, "exclusive": 0, "hidden": 0, "manual": 0, "role": 0, "structural": 0, "hide": 0},
         "missing": missing_file,
         "gates": gates,
         # 进了 keep 但没上图的大门：`dropped["gate"]` 的两部分之一（另一部分是没有 txt）
@@ -769,6 +781,8 @@ def load_region(region_json, index_json=None, campaign=None, parser=None,
         "campaign": campaign or "",
         "replaced": sorted(replaced.items()),
         "hidden": hidden,
+        # A-09：{房号: 'story' | 'role'}。这些房间**在 rooms 里**，但默认不画、不进分母。
+        "structural": {r.name: r.structural for r in rooms if r.structural},
         "variant_rooms": sorted(n for n in merged if n in variant_of),
         "layers": [{"order": L.get("order"), "kind": (L.get("source") or {}).get("kind"),
                     "rooms": len(L.get("rooms") or [])} for L in layers],
@@ -885,7 +899,203 @@ def _degree_map(merged, keep, variant_of):
     return deg
 
 
-def _filter_rooms(rooms, merged, merged_all, keep_all, variant_of_all, filters):
+def _structural_adj(raw):
+    """A-09 用：这间房在数据里声明的邻居。优先 `neighbors`（与前端 `regionRoomSets()` 同源），
+    空则退回 `exits`（变体件只改了出口、没重写 neighbors 的情况）。"""
+    nb = [str(x).strip().upper() for x in (raw.get("neighbors") or []) if str(x).strip()]
+    if nb:
+        return nb
+    return [str(e.get("to") or "").strip().upper()
+            for e in (raw.get("exits") or []) if str(e.get("to") or "").strip()]
+
+
+def _structural_mark(name, mine, excl):
+    """A-09 单房判据（只判剧情那类）：这间房在当前角色下「不该存在」吗。与前端 `structuralMark()` 对齐。
+
+    只看剧情 / 梦境 / 过去世界（`PV_DREAM_*` / `PV_END*` / `*_PAST`）—— 但带着 `exclusive`
+    且当前角色在名单里的不算（Watcher 的过去图对 ARTIFICER/SPEAR 是真地形）。
+    角色后缀那类在 `_structural_islands()` 里判，因为它受「严格/宽松」开关控制。
+    """
+    up = str(name or "").upper()
+    if not _STRUCTURAL_STORY.search(up):
+        return False
+    return not bool(mine & set(excl or ()))
+
+
+def _structural_islands(rooms, merged, mine, strict, adj=None):
+    """A-09 结构性地块：分量里的非门房间**全部**「在当前角色下不该存在」→ 整块归入「其他房间」。
+
+    返回 `{房号: 'story' | 'role'}`（门继承所在分量的类型）。**不剔房间**——这些房间仍然
+    装配进来、仍然参与布局，只是默认不画、不进分母。用户要的是"归档"不是"删除"：
+    「不可达」栏是给"不会在正常流程里遇到"的房准备的，删掉就查不到了。
+
+    为什么按分量而不是按单房：`UF_A_PIPE1PAST` 名字带 PAST 却连在主图上，单看名字会误伤；
+    为什么不用「这一档走到哪」判：那样切存档就会改房间集，布局跟着重排（地图一跳一跳），
+    而且后端拿不到 `ROOMSVISITED`。静态判据让前后端能用同一套输入算出同一结果。
+    """
+    names = set(r.name for r in rooms)
+    mark = {}
+    for r in rooms:
+        raw = (merged.get(r.name) or (0, {}))[1]
+        if _structural_mark(r.name, mine, _clean_roles(raw.get("exclusive"))):
+            mark[r.name] = "story"
+            continue
+        if strict:
+            owners = room_owners(r.name)
+            if owners and not (mine & set(owners)):
+                mark[r.name] = "role"
+    if not mark:
+        return {}
+
+    if adj is not None:
+        # 调用方已经按「条件改写后的邻接」算好（schema 5）：直接用，别再按 raw 重搭，
+        # 否则 `GW_A11_PAST` 那片会因为改写前的断链被判成结构性孤岛。
+        adj = {k: set(v) for k, v in adj.items()}
+    else:
+        adj = {}
+        for r in rooms:
+            raw = (merged.get(r.name) or (0, {}))[1]
+            a = r.name
+            adj.setdefault(a, set())
+            for to in _structural_adj(raw):
+                to = _base_name(to, names)
+                if to == a or to not in names:
+                    continue
+                adj.setdefault(to, set()).add(a)
+                adj[a].add(to)
+
+    seen = set()
+    out = {}
+    for start in sorted(names):
+        if start in seen:
+            continue
+        comp, queue = [], [start]
+        seen.add(start)
+        while queue:
+            cur = queue.pop()
+            comp.append(cur)
+            for nx in adj.get(cur) or ():
+                if nx in seen:
+                    continue
+                seen.add(nx)
+                queue.append(nx)
+        solid = tagged = 0
+        for k in comp:
+            if is_gate(k):
+                continue
+            if k in mark:
+                tagged += 1
+            else:
+                solid += 1
+        if solid or not tagged:
+            continue
+        # 一块里既有剧情又有角色专属时按 `story` 记：那条世界线上它压根不存在，比"别的角色"更硬
+        kind = "story" if any(mark.get(k) == "story" for k in comp) else "role"
+        for k in comp:
+            out[k] = kind
+    return out
+
+
+def _link_slot(raw, link):
+    """把一条条件改写落到「生效层的 connections 槽位」上 → `(0 基下标, 原目标)`。
+
+    schema 5 的 `exit` 已经是 0 基；`old` 写法按 `connections` 找第一次出现的位置。
+    拿不到槽位（老数据没 connections / 目标不在表里）就返回 `(None, None)`，
+    调用方按"这条落不了地"跳过 —— **绝不用 neighbors 反推下标**（它已排序去重）。
+    """
+    conns = [None if c is None else str(c).strip().upper()
+             for c in ((raw or {}).get("connections") or [])]
+    if not conns:
+        return None, None
+    idx = link.get("exit")
+    if idx is None:
+        old = str(link.get("old") or "").strip().upper()
+        if not old or old not in conns:
+            return None, None
+        return conns.index(old), old
+    try:
+        idx = int(idx)
+    except (TypeError, ValueError):
+        return None, None
+    old = conns[idx] if 0 <= idx < len(conns) else None
+    return idx, old
+
+
+def _apply_links(links, role):
+    """筛出「当前角色生效」的改写，并统一成 `(room, idx, old, to)`。"""
+    mine = set(my_slugcat_names(role))
+    out = []
+    for link in links or ():
+        if not (mine & set(link.get("actors") or ())):
+            continue
+        room = str(link.get("room") or "").strip().upper()
+        to = str(link.get("to") or "").strip().upper()
+        if not room or not to:
+            continue
+        out.append((room, link, to))
+    return out
+
+
+def _rewire_exits(rooms, merged, links, role):
+    """schema 5：按 `CONDITIONAL LINKS` 改 `room.exits[i].to`，**门的坐标不动**。
+
+    只改两端都在最终房间集里的边；目标不在集合 → 整条忽略（等价于今天的行为）。
+    空槽（原目标是 DISCONNECTED）只加不删；没有门坐标就跳过，不造虚拟门。
+    地图连线不用另外改：`layout._collect_edges()` 直接读 `room.exits`。
+    """
+    by_name = {r.name: r for r in rooms}
+    changed = 0
+    for room, link, to in _apply_links(links, role):
+        target = by_name.get(room)
+        if target is None:
+            continue
+        if to != "DISCONNECTED" and to not in by_name:
+            continue
+        raw = (merged.get(room) or (0, {}))[1]
+        idx, _old = _link_slot(raw, link)
+        if idx is None or idx >= len(target.exits):
+            continue
+        x, y, _cur = target.exits[idx]
+        target.exits[idx] = (x, y, None if to == "DISCONNECTED" else to)
+        changed += 1
+    return changed
+
+
+def _rewire_adj(rooms, merged, links, role):
+    """schema 5：改接后的邻接表，给 `_structural_islands(adj=…)` 用。
+
+    底表是 `_structural_adj(raw)`（数据里的 `neighbors`），与前端 `sets.nbr` 同源；
+    改写在这张表上做增删，两边才会得到同一张图（前端 `applyConditionalLinks()`
+    改的就是 `sets.nbr`）。不这么做的话，`GW_A11_PAST` 那片会因为"改写前不连通"
+    被判成结构性孤岛 → 又被归进「世界线不存在」。
+    """
+    names = {r.name for r in rooms}
+    adj = {}
+    for r in rooms:
+        raw = (merged.get(r.name) or (0, {}))[1]
+        slot = set()
+        for nxt in _structural_adj(raw):
+            nxt = _base_name(nxt, names)
+            if nxt in names and nxt != r.name:
+                slot.add(nxt)
+        adj[r.name] = slot
+    for room, link, to in _apply_links(links, role):
+        if room not in names:
+            continue
+        if to != "DISCONNECTED" and to not in names:
+            continue
+        raw = (merged.get(room) or (0, {}))[1]
+        _idx, old = _link_slot(raw, link)
+        if old and old in names:
+            adj[room].discard(old)
+            adj.setdefault(old, set()).discard(room)
+        if to != "DISCONNECTED":
+            adj[room].add(to)
+            adj.setdefault(to, set()).add(room)
+    return adj
+
+
+def _filter_rooms(rooms, merged, merged_all, keep_all, variant_of_all, filters, links=None):
     """№6/№7 的筛选口径（照抄前端 `applyConditional()`），返回 `(留下的房间, 计数)`。
 
     | 判据 | 是否受「严格」影响 |
@@ -901,7 +1111,7 @@ def _filter_rooms(rooms, merged, merged_all, keep_all, variant_of_all, filters):
     manual = {str(x).strip().upper() for x in (filters.get("ex") or []) if str(x).strip()}
     deg = _degree_map(merged_all, keep_all, variant_of_all)
     out = []
-    dropped = {"exclusive": 0, "hidden": 0, "manual": 0, "role": 0}
+    dropped = {"exclusive": 0, "hidden": 0, "manual": 0, "role": 0, "structural": 0, "hide": 0}
     gate_out = 0          # 被筛选剔掉的大门数。单独计，不能并进 `dropped`（会与 `dropped["gate"]` 撞名，
                           # 而 `Σdropped` 还要用于「房间数自洽」那条恒等式）
     for room in rooms:
@@ -926,6 +1136,35 @@ def _filter_rooms(rooms, merged, merged_all, keep_all, variant_of_all, filters):
             gate_out += 1 if room.is_gate else 0
             continue
         out.append(room)
+
+    # A-09 结构性孤岛：在上面三档筛完之后再判，用剩下的房间集求连通分量。
+    # **只打标记，不剔房间**：这些房间仍然装配、仍然参与布局，由前端按开关藏起来、
+    # 并从前端分母里扣掉（`sets.denom`）。后端要是直接剔了，用户想「归档查看」就没数据了。
+    #
+    # schema 5：条件改写在判孤岛**之前**落地 —— 改接后才连上的那一块不能算孤岛
+    # （GW 的 `*_PAST` 大片就是靠 `GW_A19 — GW_A11_PAST` 这条改写接回主图的）。
+    adj = None
+    if links and _rewire_exits(out, merged, links, role):
+        adj = _rewire_adj(out, merged, links, role)
+    marks = _structural_islands(out, merged, mine, strict, adj=adj)
+    for r in out:
+        kind = marks.get(r.name)
+        if kind:
+            r.structural = kind
+
+    # P2 第四类筛选：**不参与布局**的房间（不可达 / 归档）。放在最后剔，两个理由：
+    #   ① 归档判定本来就是"三档筛完的房间集"上求连通分量，先剔会改分量、凭空造出孤岛；
+    #   ② 它只影响几何——清单与分母在前端另有一套（`sets.denom`），不靠这里。
+    # **门不参与**：门在清单里单列、也不进完成度，藏掉它「大门 N 座」就对不上了。
+    hide = {str(x).strip().upper() for x in (filters.get("hide") or []) if str(x).strip()}
+    if hide:
+        kept = []
+        for r in out:
+            if r.name in hide and not r.is_gate:
+                dropped["hide"] += 1
+                continue
+            kept.append(r)
+        out = kept
     return out, dropped, gate_out
 
 

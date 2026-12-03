@@ -3,7 +3,7 @@
 > **一句话**：改代码前后跑同一条命令，确认"数字没悄悄变"。
 >
 > 脚本：`build/baseline.py`　基线文件：`build/baseline/baseline.json`
-> 建立于 v1.3.3（W-09），2026-11-30。当前切片：**24 战役 / 232 区域条目 / 16 个区域指纹 / 56 个钩子**。
+> 建立于 v1.3.3（W-09），2026-11-30。当前切片：**24 战役 / 232 区域条目 / 16 个区域指纹 / 57 个钩子**。
 
 ---
 
@@ -79,14 +79,14 @@ BASELINE OK
 | `regions[].pct` | 完成度，**保留 3 位小数**（整位会在"改了 0.4%"这种真实变动上装瞎） |
 | `regions[].shelters / sheltersVisited` | 庇护所总数与已访问 |
 | `regions[].gates / gatesVisited` | 门总数与已通行 |
-| `regions[].cond / role / manual` | 三种剔除各剔了几间（口径公式的原料） |
+| `regions[].cond / role / manual / struct` | 四种扣除各扣了几间（口径公式的原料）。**`struct` 是 A-09 的结构性孤岛**（不进分母，但房间仍在集合里） |
 | `regions[].source / variant` | 数据来源与命中的变体名 |
 
 严格 / 宽松**各存一份**，共 2 × 232 条。
 
 ### 2.2 `__rwTest` 契约（`contract`）
 
-记录 56 个钩子的**存在性、类型、形参个数**。少一个 = 回归脚本全废，属于必须挡住的回归。
+记录 57 个钩子的**存在性、类型、形参个数**。少一个 = 回归脚本全废，属于必须挡住的回归。
 
 > 注意：这里只钉"接口在不在、形状对不对"，**不钉返回值的形状**。返回值对不对由
 > 第 1、3 节负责——那才是真正会被用户看到的东西。
@@ -104,26 +104,41 @@ BASELINE OK
 `subs`（子区域标注）。另外把 `seconds` 记进基线，但**不参与比对**——那是"这张图算了多久"，
 机器不同就该不同。
 
+**P2 起采两套**（`baseline.py`）：
+
+- `maps`：**两档开关都打开**（= 全量）时采。这一套与 P2 之前逐字节可比，专门抓"重排改坏了原图"；
+- `mapsHidden`：GW / SB 两个区在**默认态**（不可达 / 归档都不画）时采。它必须比全量**少房间**，
+  否则说明"隐藏后真的重排"这件事没生效。
+
 > **允许视觉差异，不允许结构漂移**：配色、位置微调不算漂移；少画两间房、少一根线算。
 
 ### 2.4 口径公式
 
 代码里的真实实现（`ui/rw_gui.html`）：
 
-- `applyConditional()`（约 3054 行）遍历房间集合，三种剔除：
+- `applyConditional()`（约 3054 行）遍历房间集合，四档剔除：
   - **条件房间** `cond`：`EXCLUSIVEROOM` / `HIDEROOM` 声明属于别的角色 → **两种口径都剔**；
   - **角色专属** `role`：房间名带别的角色后缀 **且** 在本层是孤岛 → 仅严格口径剔；
-  - **手工排除** `manual`：用户自己勾掉的房间 → 仅严格口径剔。
+  - **手工排除** `manual`：用户自己勾掉的房间 → 仅严格口径剔；
+  - **结构性孤岛** `struct`（A-09）：连通分量里的非门房间**全部**是「不该存在」的 →
+    整块不计入分母（含门）。
+    > P2 之后它还有第二个身份：**不参与布局**（`opts.hide` → `_filter_rooms` 第四类筛选）。
+    > 两件事互不影响——分母靠 `sets.denom`，几何靠 `hide`；`hide` 走 `_REGMA_RENDER_V=18` 的缓存键。「不该存在」= 剧情/梦境/过去世界（`PAST` / `DREAM` / `PV_END`，
+    带 `exclusive` 且当前角色命中的除外）；严格口径下再加「名字带别的角色后缀」那批。
+    **与可达性无关**：判据只看数据与角色，不看这一档玩到哪，所以切存档不会让布局重排。
+    **但不删房间**：`sets.total` 仍是全量，`sets.denom` 才是分母；地图把它们归档到
+    「不可达 / 其他房间」两栏，默认不画。
 - 开关就是 `state.roomStrict`（`true` = 严格，默认），`setStrict()` 会 `recompute()`。
 
 于是文档里的公式是：
 
 ```
-严格 = U − |cond ∪ role ∪ manual|
-宽松 = U − |cond|
+严格 = U − |cond ∪ role ∪ manual ∪ structStrict|
+宽松 = U − |cond| − |structStory|
 ```
 
-其中 `U` = 该战役该区域可用的房间并集（含变体选择后）。
+其中 `U` = 该战役该区域可用的房间并集（含变体选择后）；
+`structStrict` = 剧情类 + 角色类的整块，`structStory` = 只算剧情类（宽松不替玩家做主）。
 
 **脚本怎么验**：不重算 `U`（那要把 400 行 JS 再实现一遍，反而引入第二套真值），
 而是验四条与 `U` 无关的恒等式：
@@ -136,6 +151,7 @@ BASELINE OK
 | d | 严格集合 ⊆ 宽松集合，且**差的个数 = 两口径 `total` 之差** | 计数与集合对不上（最隐蔽的一类） |
 
 d 由 `roomSets()` 抽样 4 个区（SU / CC / GW / MS）取真实房间名列表来验。
+`struct` 单独由 `build/check_denom.py` 盯（38 项，含前后端逐房号对拍）。
 
 ---
 
@@ -236,6 +252,7 @@ d 由 `roomSets()` 抽样 4 个区（SU / CC / GW / MS）取真实房间名列�
 |---|---|---|
 | `setStrict` | 1 | 切口径（`true` = 严格）并 `recompute()` → `true` |
 | `roomSets` | 3 | `(code, slugcat, withDetail)` → `{total, roleDrop, manualDrop, condDrop, strict, names}`；`withDetail` 另带 `shelters / gates / nbr`；无数据 → `{missing:true}` |
+| `reach` | 3 | `(code, slugcat, visited)` → A-03 闭包结果 `{mode, seeds, total, reachable, reachableUnvisited, unreachable, unreachableRooms, reachableUnvisitedRooms}`；`visited` 传 `null` 用当前存档，传数组则用它造用例；无数据 → `null` |
 
 ---
 
@@ -262,6 +279,11 @@ d 由 `roomSets()` 抽样 4 个区（SU / CC / GW / MS）取真实房间名列�
 > 现在这种情况会被上面那道门拦下并直说"数据变了"。
 
 所以：**改算法之后如果只有数值红、`enabledSources` 也报不一致，先去看来源开关，别查代码。**
+
+**5. schema 5 之后 `numbers` 里有一处刻意的变化。** 条件改写把 `GATE_DS_GW` 接回
+`GW_B09_PAST`，它不再是"没连线的门" → Artificer 的 GW 分母 98 → **99**、gates 10 → 11、
+pct 9.184 → **9.091**（全来源口径）。这是修正（门本来就该在集合里），`--update` 时看
+`strict/loose.Artificer.regions[0]` 这三项变化即可，其余区域不该动。
 
 **4. 载荷有上限。** `baselineNumbers` 一次返回近百 KB JSON，偶尔会被 WebView 截断。
 取回解析失败时脚本会打印「无法解析」并把该节留空 —— 空着比装错强，重跑即可。

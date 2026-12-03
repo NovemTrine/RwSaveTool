@@ -637,6 +637,8 @@ def build(rooms, opts=None):
             "isolated": nm in isolated,
             "sub": r.sub,
             "gate": is_gate(nm),          # 大门：画法不同（V1.24），也参与图例/计数
+            # A-09：'story' / 'role'。放进 SVG 的 class，前端据此默认藏起来、按栏放出。
+            "structural": getattr(r, "structural", None),
         })
 
     # ---- 连线端点：先算（用最终坐标），再做平移 ----

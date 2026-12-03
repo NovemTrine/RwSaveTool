@@ -6,7 +6,7 @@ V1.20（2026-11-22）起**区域地图就是几何图**，方块图整体下线�
     1. 区域页的总览 / 选择器 / 「没踏足过的区域」入口仍然可用
     2. 打开地图 → 弹窗里是 `#geo-stage` + `regmap_svg` 出的 SVG，没有 canvas
     3. 方块图遗物一个不剩：无 `#map-base`、无 `#map-layers`、无 `.map-sheet`、无 `rect.room`
-    4. 右侧清单分母 = 几何图上的房间（唯一真值）；「图上没有」单独成栏
+    4. 右侧清单分母 = 几何图上的房间（唯一真值）；P2：「不画」= 不进布局，链上连节点都没有
     5. 三个标签与地图联动：计数自洽、`data-filter` 压暗、点房号居中高亮
     6. 缩放/平移走 viewBox；放大 2.2 倍自动换高清层
     7. 「区域拓扑」还能进能回（回到几何图）
@@ -415,8 +415,11 @@ def main() -> int:
                 "return {chips:document.querySelectorAll("
                 "  '#mu-body .mu-chip[data-focus]:not([data-focus^=\"GATE_\"])').length,"
                 "gateChips:document.querySelectorAll('#mu-body .mu-chip[data-focus^=\"GATE_\"]').length,"
-                "nofile:document.querySelectorAll('#mu-body .mu-chip[data-nofile]').length,"
+                "nofile:document.querySelectorAll('#mu-body .mu-chip[data-nofile]"
+                ":not([data-nofile^=\"GATE_\"])').length,"
                 "rooms:document.querySelectorAll('#geo-stage .rm[data-room]:not(.gate)').length,"
+                "shown:document.querySelectorAll("
+                "  '#geo-stage .rm[data-room]:not(.gate)').length,"
                 "gates:document.querySelectorAll('#geo-stage .rm.gate').length,"
                 "frames:document.querySelectorAll('#geo-stage .rm.gate .gt').length,"
                 "split:document.querySelectorAll('#mu-body .mu-split').length,"
@@ -424,9 +427,40 @@ def main() -> int:
                 "on:document.querySelector('[data-mu].on').getAttribute('data-mu')};})())"
             ))
             ma = out["muAll"] or {}
-            check("「全部」标签的清单条数 = 几何图上的房间数（分母以图为真值；门不占这一栏）",
-                  ma.get("chips") == ma.get("rooms") and (ma.get("rooms") or 0) > 0,
-                  f"chips={ma.get('chips')} rooms={ma.get('rooms')}")
+            # P2 之后「不画」= **不进布局**，图上连节点都没有（不再是 display:none），
+            # 所以「图上房间数」与「清单条数」应当严格相等；
+            # 而「藏起来多少」要从房间集算（DOM 里已经数不到了）——
+            # 不变量：清单全集 = 图上节点 + 藏起来的那批。
+            check("「全部」标签的清单条数 = 图上真正画出来的房间数"
+                  "（P2：不可达/归档默认不进布局；门不占这一栏）",
+                  ma.get("chips") == ma.get("shown") and (ma.get("shown") or 0) > 0,
+                  f"chips={ma.get('chips')} 画出来={ma.get('shown')}")
+            code_now = out.get("openTarget") or "GW"
+            exp = loads(js(
+                "(function(code,cat){"
+                "var c=window.__rwTest.campaign(cat)||{},vc={};"
+                "(c.regions||[]).forEach(function(r){"
+                "if((r.roomList||[]).length)vc[String(r.name).toUpperCase()]=1;});"
+                "var s=window.__rwTest.roomSets(code,cat,true);"
+                "var r=window.__rwTest.reach(code,cat,null,vc)||{unreachableRooms:[]};"
+                "var st=s.structural||{},un={},hid=0;"
+                "(r.unreachableRooms||[]).forEach(function(k){un[k]=1;});"
+                "var total=0;"
+                "(s.names||[]).forEach(function(k){"
+                "if(k.indexOf('GATE_')===0)return;"
+                "total++;"
+                "if(st[k]==='role'){hid++;return;}"
+                "if(un[k])hid++;});"
+                "return JSON.stringify({hid:hid,total:total});"
+                "})(%s,%s)" % (json.dumps(code_now), json.dumps("White"))
+            )) or {}
+            out["hiddenExpect"] = exp
+            drawn, hid = (ma.get("rooms") or 0), (exp.get("hid") or 0)
+            nofile = (ma.get("nofile") or 0)
+            check("三笔账对得上：图上节点 + 藏起来的 + 无地形 == 房间集（一间不差）",
+                  exp.get("total") is not None and drawn + hid + nofile == (exp.get("total") or 0),
+                  f"图上 {drawn} + 藏 {hid} + 无地形 {nofile} = {drawn + hid + nofile}"
+                  f" / 房间集 {exp.get('total')}")
             check("大门画进图上：每个 `.rm.gate` 都有虚线圈（`.gt`），清单里有对应条",
                   (ma.get("gates") or 0) > 0 and ma.get("frames") == ma.get("gates")
                   and ma.get("gateChips") == ma.get("gates"),

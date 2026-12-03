@@ -55,6 +55,11 @@ FIXTURE = os.path.join(FIXTURE_DIR, "baseline.json")
 
 # 固定的一批代表区域：覆盖大区 / 多层叠加区 / 带变体区 / 小区 / 模组区。
 # 写死而不是"取最大的 15 个"，是为了在存档变化时**指纹仍然可比**。
+# P2 起区域地图默认**不画**不可达 / 归档的房间（后端按可见集重排）。
+# 上面那批指纹一律在「两档开关都打开」的状态下采（= 全量，几何与 P2 之前逐字节可比），
+# 另给这两个区各采一份「默认态」指纹，专门锁"隐藏后确实重排了"这件事。
+HIDDEN_CODES = ["GW", "SB"]
+
 FINGERPRINT_CODES = [
     "FT",   # 188 房，单层，最大
     "FR",   # 180 房，3 层
@@ -162,7 +167,40 @@ def collect(window, only: str = "") -> dict:
     # ---- 地图结构指纹 ----
     if not want("maps"):
         return out
-    for code in FINGERPRINT_CODES:
+
+    def settle(secs=40):
+        """等一次重排落地：只剩一版 SVG、表头不再是「正在…」。"""
+        for _ in range(int(secs * 2)):
+            d = loads(js("(function(){var m=document.getElementById('geo-meta');"
+                         "var s=document.querySelector('#geo-stage');"
+                         "var ss=s?s.querySelectorAll('svg.geo-svg'):[];"
+                         "return JSON.stringify({t:m?m.textContent:'',n:ss.length});})()")) or {}
+            if "正在" not in (d.get("t") or "") and (d.get("n") or 0) == 1:
+                return True
+            time.sleep(0.5)
+        return False
+
+    def switches(on):
+        """把「不可达房间显示」和「其他房间同不可达一并显示」按到期望状态。"""
+        if on:
+            js("(function(){var b=document.getElementById('map-unreach');"
+               "if(b&&b.getAttribute('aria-pressed')!=='true')b.click();})()")
+            settle()
+            js("(function(){var e=document.getElementById('geo-other');"
+               "if(e&&!e.checked){e.checked=true;"
+               "e.dispatchEvent(new Event('change',{bubbles:true}));}})()")
+            settle()
+        else:
+            js("(function(){var e=document.getElementById('geo-other');"
+               "if(e&&e.checked){e.checked=false;"
+               "e.dispatchEvent(new Event('change',{bubbles:true}));}})()")
+            settle()
+            js("(function(){var b=document.getElementById('map-unreach');"
+               "if(b&&b.getAttribute('aria-pressed')==='true')b.click();})()")
+            settle()
+
+    def snap(code):
+        """打开一个区并读回结构指纹（房间 / 门 / 连线 / 子区域标签）。"""
         js("window.__rwTest.map(%s)" % json.dumps(code))
         ok = False
         t0 = time.time()
@@ -178,22 +216,45 @@ def collect(window, only: str = "") -> dict:
                 " stage:!!document.getElementById('geo-stage'),"
                 " hold:((document.getElementById('geo-hold')||{}).textContent||'').slice(0,40)})"
             )
-            out["maps"][code] = {"missing": True, "seconds": round(time.time() - t0, 1), "diag": diag}
             print("  !! %s 地图没画出来（%.1fs）%s" % (code, time.time() - t0, diag))
-        else:
-            stats = loads(js(
-                "JSON.stringify((function(){var st=document.getElementById('geo-stage');"
-                "var svg=st&&st.querySelector('svg');"
-                "return {rooms:st.querySelectorAll('.rm[data-room]:not(.gate)').length,"
-                " gates:st.querySelectorAll('.rm.gate').length,"
-                " gateFrames:st.querySelectorAll('.rm.gate .gt').length,"
-                " links:svg?svg.querySelectorAll('.ln').length:0,"
-                " subs:st.querySelectorAll('.an-lb').length};})())"
-            )) or {"missing": True}
-            stats["seconds"] = round(time.time() - t0, 1)   # 只作参考，不参与比对
-            out["maps"][code] = stats
+            return {"missing": True, "seconds": round(time.time() - t0, 1), "diag": diag}
+        settle()
+        stats = loads(js(
+            "JSON.stringify((function(){var st=document.getElementById('geo-stage');"
+            "var s=st.querySelectorAll('svg.geo-svg');var svg=s[s.length-1];"
+            "return {rooms:st.querySelectorAll('.rm[data-room]:not(.gate)').length,"
+            " gates:st.querySelectorAll('.rm.gate').length,"
+            " gateFrames:st.querySelectorAll('.rm.gate .gt').length,"
+            " links:svg?svg.querySelectorAll('.ln').length:0,"
+            " subs:st.querySelectorAll('.an-lb').length};})())"
+        )) or {"missing": True}
+        stats["seconds"] = round(time.time() - t0, 1)   # 只作参考，不参与比对
+        return stats
+
+    # 先让第一个区把两档开关打开（开关是会话级内存态，之后每个区都按全量出图）
+    js("window.__rwTest.map(%s)" % json.dumps(FINGERPRINT_CODES[0]))
+    time.sleep(2.5)
+    switches(True)
+
+    for code in FINGERPRINT_CODES:
+        out["maps"][code] = snap(code)
         js("var b=document.getElementById('modal-close'); if(b) b.click();")
         time.sleep(0.25)
+
+    # ---- 默认态（两个开关都关）指纹：锁住"隐藏之后确实重排了" ----
+    out["mapsHidden"] = {}
+    for code in HIDDEN_CODES:
+        js("window.__rwTest.map(%s)" % json.dumps(code))
+        time.sleep(2.5)
+        switches(False)
+        out["mapsHidden"][code] = snap(code)
+        js("var b=document.getElementById('modal-close'); if(b) b.click();")
+        time.sleep(0.25)
+    # 收尾：开关还原成默认（关），别把用户配置带跑
+    js("window.__rwTest.map(%s)" % json.dumps(FINGERPRINT_CODES[0]))
+    time.sleep(1.5)
+    switches(False)
+    js("var b=document.getElementById('modal-close'); if(b) b.click();")
 
     return out
 
@@ -507,6 +568,32 @@ def main() -> int:
         for line in notes[:5]:
             print("   ·", line)
         ok = ok and not fails
+
+        # 3b. 默认态指纹（P2）：两个开关都关时的几何。它必须**比全量少**，
+        #     而且必须与基线一致——不一致说明"隐藏后重排"这件事变了。
+        hf, hn = check_maps(fix.get("mapsHidden") or {}, result.get("mapsHidden") or {})
+        print("-" * 68)
+        print("3b. 隐藏态指纹（默认不画不可达 / 归档）：%s"
+              % ("OK" if not hf else "漂移 %d 处" % len(hf)))
+        for line in hf[:10]:
+            print("   ✗", line)
+        for line in hn[:5]:
+            print("   ·", line)
+        cur_h = result.get("mapsHidden") or {}
+        for code, st in sorted(cur_h.items()):
+            full = (result.get("maps") or {}).get(code) or {}
+            if st.get("missing") or full.get("missing"):
+                continue
+            if not (st.get("rooms", 0) < full.get("rooms", 0)):
+                hf = hf + [f"{code}: 隐藏态房间数没有变少（{st.get('rooms')} vs 全量 {full.get('rooms')}）"]
+                print("   ✗ %s：隐藏态没有真的少房间（%s vs 全量 %s）"
+                      % (code, st.get("rooms"), full.get("rooms")))
+                ok = False
+            else:
+                print("   · %s：全量 %s 间/ %s 边 → 默认态 %s 间/ %s 边"
+                      % (code, full.get("rooms"), full.get("links"),
+                         st.get("rooms"), st.get("links")))
+        ok = ok and not hf
 
     if "formula" in picked:
         fails = check_formula(result.get("formula") or {}, result.get("numbers") or {})

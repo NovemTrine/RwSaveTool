@@ -43,6 +43,17 @@ CONDITION_RE = re.compile(
     r"^(.+?)\s*:\s*(EXCLUSIVEROOM|HIDEROOM)\s*:\s*([A-Za-z0-9_]+)\s*$", re.IGNORECASE
 )
 
+# 同段里的**连接改写行**（四列）：`Artificer,Spear : GW_S01 : GW_A06 : GW_PIPE04`
+#   第 2 组 = 被改写的房间；第 3 组 = 1 基出口号 / 原目标房号 / DISCONNECTED；
+#   第 4 组 = 新目标房号 / DISCONNECTED。
+# 三列行与四列行不要用一条正则硬拼：第二组的关键字会让 `(.+?)` 在不同行上回溯，
+# 拆开写既清楚又能各自加约束。
+LINK_RE = re.compile(
+    r"^(.+?)\s*:\s*([A-Za-z0-9_]+)\s*:\s*([A-Za-z0-9_]+|DISCONNECTED|\d+)\s*:\s*"
+    r"([A-Za-z0-9_]+|DISCONNECTED)\s*$",
+    re.IGNORECASE,
+)
+
 # `world/gates/locks.txt` 的门锁行：`GATE_SU_DS : 4 : 2`，第 4 段是 `SWAPMAPSYMBOL`
 # （两端在图上对调）。以前的正则只认三段，18 行里漏 3 行——这 3 行恰好是带对调标记的。
 LOCK_LINE = re.compile(
@@ -193,24 +204,47 @@ def parse_world_file(text: str) -> dict[str, dict]:
 
 
 
-def parse_conditional(text: str) -> dict[str, dict]:
-    """解析 world_*.txt 的 CONDITIONAL LINKS 段 → {房间名大写: {exclusive, hidden, story}}。
+def split_actors(text: str) -> list[str]:
+    """条件行左侧的角色列表：`Artificer,Spear` / `{!PostBathScene}Watcher` → 大写角色名。
 
-    只在「特定角色」下存在的房间：`Artificer : EXCLUSIVEROOM : LM_BRIDGE04ARTY`
-    对特定角色隐藏的房间：      `Artificer : HIDEROOM : LM_LEGENTRANCE`
+    **先剥 `{...}` 整块再按 `,;` 切**（V1.24 №7）：`{!PostBathScene,!ToySending}Watcher`
+    里逗号在花括号内，先切会把角色名切碎。花括号是剧情条件，不是角色。
+    """
+    names: list[str] = []
+    for part in re.split(r"[,;]", re.sub(r"\{[^}]*\}", "", text)):
+        name = part.strip().upper()
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
+def parse_conditional(text: str) -> tuple[dict[str, dict], list[dict]]:
+    """解析 world_*.txt 的 CONDITIONAL LINKS 段 → `(房间条件, 连接改写)`。
+
+    **房间条件**（三列）：
+      只在「特定角色」下存在：`Artificer : EXCLUSIVEROOM : LM_BRIDGE04ARTY`
+      对「特定角色」隐藏：    `Artificer : HIDEROOM : LM_LEGENTRANCE`
+      → `{房间名大写: {exclusive, hidden, story}}`，语义与旧实现一致。
+
+    **连接改写**（四列，schema 5 起）：
+      `Artificer,Spear : GW_S01 : GW_A06 : GW_PIPE04`
+      → 在 Artificer/Spear 下，GW_S01 通往 GW_A06 的那个出口改接 GW_PIPE04。
+      两种写法都认：
+        · `room : N : X`      —— N 是游戏里的 **1 基**出口号，这里落成 0 基 `exit`；
+        · `room : 房号 : X`   —— 用 `old` 记原目标，消费侧按 `connections` 查下标；
+        · `X == DISCONNECTED` —— 断开这条连接。
+      **顺序必须保留**：同一出口可能被改两次，后写的生效；所以返回 list，不排序不去重。
+
+    **一个条件名可以是逗号分隔的一组角色**（`Artificer,Spear : …`，语义是「其中任一」）。
+    早期实现把整串当成一个角色名，前端 `exclusive.some(...)` 永远匹配不上，GW 实测少算
+    41 间（58 / 99）。所以必须按 `,` / `;` 拆开——`split_actors()` 负责这件事。
 
     角色名可能带剧情条件前缀（Watcher 的 `{!PostBathScene}Watcher`）——这类无法静态
-    判定，只标 story=True，不参与分母筛选，免得把可能存在的房间算掉。
-
-    **一个条件名可以是逗号分隔的一组角色**（游戏里写作 `Artificer,Spear : EXCLUSIVEROOM : GW_TOWER01`，
-    语义是「其中任一角色」）。早期实现把整串 `ARTIFICER,SPEAR` 当成一个角色名存下来，
-    前端 `exclusive.some(n => mine[n])` 永远匹配不上，于是：
-      - `EXCLUSIVEROOM: Artificer,Spear` 的房间对这两个角色本该保留，却被剔除；
-      - `HIDEROOM: Artificer,Spear` 的房间本该剔除，却被保留。
-    实测 GW 在 Artificer 战役下因此只算出 58 间（应为 99 间），TOWER/PIPE/EDGE 系列全丢。
-    所以这里必须按 `,` / `;` 拆开，逐个存入。
+    判定，房间条件只标 `story=True`，不参与分母筛选；改写行同样无法静态判定，直接跳过
+    （宁可不改，也不把别的世界线的连接搬到这一档来）。
     """
     out: dict[str, dict] = {}
+    links: list[dict] = []
     in_block = False
     for raw_line in text.splitlines():
         line = raw_line.strip()
@@ -225,31 +259,41 @@ def parse_conditional(text: str) -> dict[str, dict]:
         if line.startswith("//"):
             continue
         match = CONDITION_RE.match(line)
+        if match:
+            actor, kind, room = match.group(1).strip(), match.group(2).upper(), match.group(3)
+            story = "{" in actor
+            room = room.strip().upper()
+            if not room:
+                continue
+            names = split_actors(actor)
+            if not names:
+                continue
+            entry = out.setdefault(room, {"exclusive": [], "hidden": [], "story": False})
+            bucket = "exclusive" if kind == "EXCLUSIVEROOM" else "hidden"
+            for name in names:
+                if name not in entry[bucket]:
+                    entry[bucket].append(name)
+            if story:
+                entry["story"] = True
+            continue
+        match = LINK_RE.match(line)
         if not match:
             continue
-        actor, kind, room = match.group(1).strip(), match.group(2).upper(), match.group(3)
-        story = "{" in actor
-        room = room.strip().upper()
-        if not room:
+        raw_actor, room, mid, to = (match.group(1).strip(), match.group(2).strip().upper(),
+                                    match.group(3).strip().upper(),
+                                    match.group(4).strip().upper())
+        if "{" in raw_actor:
+            continue                      # 剧情条件改写：静态判不了，整条跳过
+        names = split_actors(raw_actor)
+        if not names or not room:
             continue
-        names: list[str] = []
-        # **先剥 `{...}` 整块再按 `,;` 切**（V1.24 №7）：`{!PostBathScene,!ToySending}Watcher`
-        # 里逗号在花括号内，先切会把角色名切碎（WAUA_A06B 就是这么落成
-        # `["{POSTBATHSCENE", "!TOYSENDING}WATCHER"]` 的）。花括号是剧情条件，不是角色。
-        for part in re.split(r"[,;]", re.sub(r"\{[^}]*\}", "", actor)):
-            name = part.strip().upper()
-            if name and name not in names:
-                names.append(name)
-        if not names:
-            continue
-        entry = out.setdefault(room, {"exclusive": [], "hidden": [], "story": False})
-        bucket = "exclusive" if kind == "EXCLUSIVEROOM" else "hidden"
-        for name in names:
-            if name not in entry[bucket]:
-                entry[bucket].append(name)
-        if story:
-            entry["story"] = True
-    return out
+        link: dict = {"actors": names, "room": room, "to": to}
+        if mid.isdigit():
+            link["exit"] = max(0, int(mid) - 1)     # 游戏 1 基 → 数据 0 基
+        else:
+            link["old"] = mid
+        links.append(link)
+    return out, links
 
 
 def parse_map_image(text: str) -> dict[str, list[int]]:
@@ -467,12 +511,18 @@ def _import_region(
     if not has_world:
         warnings.append(f"{code}: 无 world 文件，房间表来自地图矩形（仅地图层）")
 
-    # 条件房间（只对某个角色存在 / 对某个角色隐藏）
+    # 条件房间（只对某个角色存在 / 对某个角色隐藏）+ 条件改写（四列，schema 5）
+    # 房间条件按房号整条覆盖（modify 优先）；改写是**列表，必须拼接保序**——
+    # 用 update() 会拿后一个文件的结果把前一个吞掉。
     conditional: dict[str, dict] = {}
+    conditional_links: list[dict] = []
     if base_world:
-        conditional = parse_conditional(_read_text(base_world))
+        conditional, links0 = parse_conditional(_read_text(base_world))
+        conditional_links.extend(links0)
     if ovr_world:
-        conditional.update(parse_conditional(_read_text(ovr_world)))
+        cond2, links1 = parse_conditional(_read_text(ovr_world))
+        conditional.update(cond2)
+        conditional_links.extend(links1)
 
     # 坐标表（子区域 / 世界坐标），非必需
     coord_file = None
@@ -575,6 +625,9 @@ def _import_region(
         "displayName": display_name,
         "rooms": room_list,
         "variants": variant_out,
+        # schema 5：CONDITIONAL LINKS 的四列改写（只对本层声明的角色生效）。
+        # 区域级合并交给 region_store —— 层与来源一一对应，熄一层就不该再带上它的改写。
+        "conditionalLinks": conditional_links,
         "map": {
             "imagePath": base_image,
             "width": None,
@@ -595,6 +648,8 @@ def _import_region(
             # 条件房间：只对某角色存在（EXCLUSIVEROOM）/ 对某角色隐藏（HIDEROOM）
             "conditionalRooms": len(conditional),
             "storyConditionalRooms": sum(1 for c in conditional.values() if c.get("story")),
+            # 条件改写（四列）：本层声明的条数，含同一逻辑边的两个方向
+            "conditionalLinks": len(conditional_links),
             # partial 与 mapOnly 同义：房间表来自地图矩形，不能用它算完成度分母
             "partial": not has_world,
         },

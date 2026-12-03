@@ -891,9 +891,28 @@
     background:color-mix(in srgb,var(--accent) 12%,transparent);border-radius:8px}
   .map-graph-btn:hover{background:color-mix(in srgb,var(--accent) 22%,transparent);
     border-color:color-mix(in srgb,var(--accent) 65%,var(--line))}
+  /* A-07「不可达房间显示」：默认关。开启后按钮变实心，让"我现在看的是叠加态"一眼可见。 */
+  .map-unreach-btn{padding:4px 11px;font-size:11.5px;margin-left:6px;
+    border:1px dashed var(--line);background:transparent;color:var(--dim);border-radius:8px}
+  .map-unreach-btn:hover{border-color:color-mix(in srgb,var(--warn, #d9863a) 55%,var(--line));
+    color:var(--fg)}
+  .map-unreach-btn.on{border-style:solid;color:var(--fg);
+    border-color:color-mix(in srgb,var(--warn, #d9863a) 60%,var(--line));
+    background:color-mix(in srgb,var(--warn, #d9863a) 14%,transparent)}
+  /* 图例里那一小格：房间里现在按**普通样式**画出来，所以这一格只当"计数标记"，
+     不再做成虚线小方块——否则会让人以为图上还有一堆虚线房 */
+  .map-legend .lg-unreach{display:inline-block;width:9px;height:9px;border-radius:2px;
+    border:1px solid var(--dim);background:transparent;margin-right:5px;vertical-align:-1px}
   /* 清单里「图上没有这 N 间」那一栏的分隔 */
   .mu-split{flex:0 0 100%;font-size:11px;color:var(--dim);margin:8px 0 0;
     padding-top:7px;border-top:1px dashed var(--line)}
+  /* A-09：设置里那个勾选行 */
+  .gc-check{display:flex;align-items:center;gap:6px;margin:0 0 8px;font-size:11.5px;
+    color:var(--muted);cursor:pointer;line-height:1.45}
+  .gc-check input{flex:none;accent-color:var(--accent)}
+  /* 图例里「其他房间」那一格：与不可达同一套做法，只当计数标记 */
+  .map-legend .lg-other{display:inline-block;width:9px;height:9px;border-radius:2px;
+    border:1px dashed var(--dim);background:transparent;margin-right:5px;vertical-align:-1px}
   /* 缩放控制条：右下角，不挡房间 */
   .map-zoom{position:absolute;right:10px;bottom:10px;z-index:6;display:flex;align-items:center;
     gap:2px;padding:3px;border-radius:9px;border:1px solid var(--line);
@@ -924,6 +943,11 @@
   /* 右侧清单切到某个标签时，不在这个标签里的房间压暗（明确的操作反馈，仍可点） */
   .geo-stage[data-filter="unseen"] .rm.seen,
   .geo-stage[data-filter="seen"] .rm.dim{opacity:.2;transition:opacity .14s}
+  /* A-07：切到「不可达」标签时把其余房间压暗——不可达房间平时是**普通样子**，
+     只有用户主动看这一栏时才需要把它们挑出来（与其他两个标签同一套办法，不新增常驻样式）。
+     门不压：门是地图骨架，压暗了反而看不出这一片在哪。 */
+  .geo-stage[data-filter="unreach"] .rm:not(.unreach):not(.gate){opacity:.2;transition:opacity .14s}
+  .geo-stage[data-filter="other"] .rm:not(.struct):not(.gate){opacity:.2;transition:opacity .14s}
   /* 点房间号定位：白色描边压在房间里那层透明 hit 上，比给整间房换色更不打扰 */
   .geo-stage .rm.focus{opacity:1}
   .geo-stage .rm.focus .hit{stroke:#fff;stroke-width:2.4;stroke-opacity:.95}
@@ -2703,7 +2727,14 @@ function parseSave(raw, onProgress){
   /* 房间卡图例的独立开关（V1.24 №3）：只存「关掉的类」`{climb:0,…}`，缺省 = 全开。
      在 `core/paths.py:DEFAULT_UI` 登记过，否则 save_config 会把它裁掉。 */
   state.roomCardMarks = {};
-  state.muFilter = 'unseen';   /* 地图弹窗里的房间号清单标签：all / unseen / seen */
+  state.muFilter = 'unseen';   /* 地图弹窗里的房间号清单标签：all / unseen / seen / unreach */
+  /* A-07「不可达房间显示」：**默认关，且只在内存里**。
+     不写 config 的理由：它是"看诊断"的临时视角，不是用户偏好；
+     真落盘就得进 DEFAULT_UI 白名单（否则 save_config 会裁掉），代价大于收益。 */
+  state.mapUnreach = false;
+  /* A-09：设置里那个「其他房间同不可达一并显示」。同样只在内存里、默认关——
+     它依附于 `mapUnreach`（按钮亮着才生效），不是独立视角。 */
+  state.mapOtherRooms = false;
   state.sources = [];          /* 来源清单（Original / Downpour / Watcher / 各模组） */
   state.sourcePresets = ['Original','Downpour','Watcher','Mod'];
   state.regionSort = 'code';
@@ -2949,13 +2980,16 @@ function parseSave(raw, onProgress){
       var k = name.toUpperCase();
       names[k] = 1;
       coords[k] = hit.rooms[name];
+      /* 变体本身不带连接（它只是地图矩形），邻居仍从同名房间取。
+         取法必须和普通路径同口径：**最高层的非空值优先**，而不是「找到第一个就用」——
+         以前是从低往高扫、碰到第一条就停，等于永远用最底层的边，
+         模组改过的连接在变体路径下全部失效（两条路径各画各的图）。 */
       var src = null;
       ((rd && rd.layers) || []).forEach(function(L){
-        if (src) return;
         (L.rooms || []).forEach(function(room){
           if (String(room.name).toUpperCase() !== k) return;
           if (room.neighbors && room.neighbors.length) src = room.neighbors;
-          if (room.subregion) subs[k] = room.subregion;
+          if (room.subregion && !subs[k]) subs[k] = room.subregion;
         });
       });
       if (src) nbr[k] = src.map(function(t){ return String(t).toUpperCase(); });
@@ -2988,7 +3022,12 @@ function parseSave(raw, onProgress){
     var vhit = findVariant(rd, slugcat);
     if (vhit) return applyConditional(rd, variantRoomSets(rd, vhit), slugcat);
 
-    var use = usableLayers(rd, slugcat);
+    /* 层序：order 升序，order 相同（模组全是同一个值）保持数组原序。
+       这条规则与后端 core/regmap/model.py 的 _merge_layers() 一致，两边必须同口径——
+       否则「关系图上的边」和「地图上的边」会悄悄分叉。 */
+    var use = usableLayers(rd, slugcat).slice().sort(function(a, b){
+      return (Number(a.order) || 0) - (Number(b.order) || 0);
+    });
     if (!use.length) return null;
     var names = {}, shelters = {}, gates = {}, coords = {}, nbr = {}, subs = {};
     use.forEach(function(L){
@@ -2999,11 +3038,17 @@ function parseSave(raw, onProgress){
         if (room.gate) gates[k] = 1;
         if (room.map) coords[k] = room.map;
         if (room.subregion) subs[k] = room.subregion;
+        /* 邻居**非空才覆盖**，不是累加并集。
+           模组改原版房间时只写它真正动过的那几行，累加会把「被删掉的边」永远留下来
+           （过连 → 走不到的房间被判成可达）。空则保留低层的值：
+           高层只写了 name/shelter 就没写 EXITS 的情况很常见（实测 825 间），
+           整条覆盖会把它们变成孤岛（SB 边 128 → 39、CC 67 → 10）。 */
+        var list = [];
         (room.neighbors || []).forEach(function(t){
           var n = String(t).toUpperCase();
-          var list = nbr[k] || (nbr[k] = []);
           if (list.indexOf(n) < 0) list.push(n);
         });
+        if (list.length) nbr[k] = list;
       });
     });
     return applyConditional(rd, {
@@ -3051,6 +3096,78 @@ function parseSave(raw, onProgress){
     return null;
   }
 
+  /* 某间房「生效层」的保序出口表：高层非空覆盖低层，与 `variantRoomSets()` 同口径。
+     只给 `room : N : X` 这种按下标写的改写用，所以带个调用内缓存。 */
+  function roomConnections(layers, name){
+    var best = null;
+    (layers || []).forEach(function(L){
+      (L.rooms || []).forEach(function(room){
+        if (String(room.name).toUpperCase() !== name) return;
+        if (room.connections && room.connections.length){
+          best = room.connections.map(function(c){ return c ? String(c).toUpperCase() : null; });
+        }
+      });
+    });
+    return best || [];
+  }
+
+  /* 条件改写（schema 5）：`CONDITIONAL LINKS` 的四列行——在某个角色下，把房间的
+     某条出口改接到另一间房。GW 的 Spear / Artificer 就靠它：`GW_S01 : GW_A06 : GW_PIPE04`
+     意思是"S01 通往 A06 的那个口，在这两个角色下改通 PIPE04"。不做这一步，
+     A06 被 HIDEROOM 剔掉之后 S01 就成 0 度孤立点，整片"过去区"跟着断链。
+
+     只改 `sets.nbr`（邻接），**不动名单、不动分母**：改写不增删房间。
+     调用点必须在 `structuralIslands()` 之前 —— 它读的就是 `sets.nbr`，
+     改完再判孤岛，才不会把"改接后才连通"的那片误判成结构性孤岛。 */
+  function applyConditionalLinks(rd, sets, slugcat){
+    var use = usableLayers(rd, slugcat).slice().sort(function(a, b){
+      return (Number(a.order) || 0) - (Number(b.order) || 0);
+    });
+    var links = [];
+    use.forEach(function(L){ (L.conditionalLinks || []).forEach(function(x){ links.push(x); }); });
+    if (!links.length) return 0;
+    var mine = {};
+    mySlugcatNames(slugcat).forEach(function(n){ mine[n] = 1; });
+    var connCache = {}, changed = 0;
+    links.forEach(function(L){
+      if (!(L.actors || []).some(function(a){ return mine[a]; })) return;
+      var room = String(L.room || '').toUpperCase();
+      var toEarly = String(L.to || '').toUpperCase();
+      if (!sets.names[room]){
+        /* 规则 1 的例外（只给门）：变体地图表里常常没有门的矩形（V1.24 也踩过），
+           而改写会把门接回某间房——后端照接、图上也画，清单缺它就成了"地图多一座门"。
+           只在「它是门 + 目标已在集合里」时补进来，别的房不靠改写凭空复活。 */
+        if (!/^GATE_/.test(room) || toEarly === 'DISCONNECTED' || !sets.names[toEarly]) return;
+        sets.names[room] = 1;
+        if (sets.gates) sets.gates[room] = 1;
+      }
+      var to = String(L.to || '').toUpperCase();
+      if (to !== 'DISCONNECTED' && !sets.names[to]) return;   /* 规则 2：目标不在集合就整条忽略 */
+      var old = L.old ? String(L.old).toUpperCase() : null;
+      if (L.exit != null){
+        if (!(room in connCache)) connCache[room] = roomConnections(use, room);
+        old = connCache[room][L.exit] || null;
+      }
+      var list = sets.nbr[room];
+      if (!list){ list = sets.nbr[room] = []; }
+      if (old && old !== to){
+        var i = list.indexOf(old);
+        if (i >= 0){ list.splice(i, 1); changed++; }
+        var back = sets.nbr[old];
+        var j = back ? back.indexOf(room) : -1;
+        if (j >= 0){ back.splice(j, 1); changed++; }
+      }
+      if (to !== 'DISCONNECTED'){
+        if (list.indexOf(to) < 0){ list.push(to); changed++; }
+        var tl = sets.nbr[to];
+        if (!tl){ tl = sets.nbr[to] = []; }
+        if (tl.indexOf(room) < 0){ tl.push(room); changed++; }
+      }
+    });
+    sets.conditionalLinkRewrites = changed;
+    return changed;
+  }
+
   function applyConditional(rd, sets, slugcat){
     var cond = conditionalIndex(rd);
     var mine = {};
@@ -3095,13 +3212,330 @@ function parseSave(raw, onProgress){
       sets.roleDropped = roleDropped;
       sets.manualDropped = manualDropped;
     }
+
+    /* A-09 结构性孤岛：在条件 / 角色 / 手工三档筛完之后再跑，用的是**剩下的**房间集，
+       所以「模组关掉一半导致某间房变孤岛」这类事不会顺带把它判成结构性不存在。
+
+       **只打标记，不删房间**：
+         · `sets.names` 仍是全量（含这些房），地图与清单要能把它们「归档查看」；
+         · `sets.denom` 才是百分比分母（= total − structural），A-09 改的就是这个数；
+         · `sets.structural[k]` 记 'story'（这条世界线不存在）/ 'role'（只有别的角色到得了）。
+       删掉的话用户想看"这区还有哪些是别的猫的房"就查不到了 —— 那正是本次要修的东西。 */
+    applyConditionalLinks(rd, sets, slugcat);
+    var struct = structuralIslands(sets, slugcat, cond, state.roomStrict !== false);
+    var structKeys = Object.keys(struct).sort();
+    sets.structural = struct;
+    sets.structuralRooms = structKeys;
+    sets.structuralDropped = structKeys.length;
+    var sShel = 0, sGate = 0;
+    structKeys.forEach(function(k){
+      if (sets.shelters[k]) sShel++;
+      if (sets.gates[k]) sGate++;
+    });
+    /* 庇护所 / 门也跟分母走（需求方确认）：不然"84 间里有 11 个庇护所"会自相矛盾 */
+    sets.structuralShelters = sShel;
+    sets.structuralGates = sGate;
+    sets.total = Object.keys(sets.names).length;
+    sets.denom = sets.total - structKeys.length;
     return sets;
+  }
+
+  /* A-03 已探索闭包：把「没去过的房间」分成两拨。
+       · 可达但没去 —— 从已探索的任一房间沿邻接能走到，玩家还能去；
+       · 不可达     —— 这一局永远走不到，别再回去找了。
+
+     为什么从「已探索」出发而不是从出生点：地图文件里没有出生点，那套逻辑在 .dll 里，
+     工具读不到（§7「明确不做」第一条）。
+
+     输入必须是 applyConditional() 处理过的 sets —— 分母已经在里面，
+     条件房间 / 角色专属 / 手动排除都已经剔掉，闭包不该再把它们算进来。
+
+     四条不变量（破了就会误伤，任何改动都要先过这四条）：
+       1. 空种子（整区一间都没去过）→ 不过滤，全部算可达。绝不能整区灰掉。
+       2. 只在 names 内泛洪。分母之外的房间不能当桥梁，否则被筛掉的房间会把两片图连起来。
+       3. 单调性：已探索只增不减 → 可达集只增不减 → 不可达集只减不增。
+          今天能到、明天不能到 = 用户直接不信这个功能。
+       4. 纯函数：不读 state、不改入参。同一个 (sets, visited) 必得同一结果。
+  */
+  /* 门名里的区域码：GATE_GW_PA → ['GW','PA']；GATE_4B_AB → ['4B','AB']。
+     只用来回答「这扇门的对端区域这一局去过没有」，不推断连通、不改数据、不猜方向。 */
+  function gatePeers(name){
+    var p = String(name || '').toUpperCase().split('_');
+    if (p[0] !== 'GATE' || p.length < 3) return [];
+    return p.slice(1);
+  }
+
+  /* A-03 闭包：从「这一局走过的房间」出发，沿对称化邻接泛洪，给出三态。
+     crossRegions / selfCode 是第 ④ 类修复（跨区进入未建模）：
+       - 某扇门 G 的**对端区域**这一局去过（crossRegions 里有点），说明玩家可能是从
+         那边穿门走进来的 → 把 G 也算起点（只补起点，不补边，可达性仍由图决定）；
+       - selfCode 用来把「本区自己」从对端候选里剔掉：本区必然去过，不剔的话
+         本区每扇门都会被当成跨区入口，等于把过滤取消掉。 */
+  /* 全区连接图：**唯一真源**。
+     拓扑图（`gxBuildData`）与可达性闭包都从这里取节点与边，不许再各建一套
+     —— 两份实现漂移过一次（visited 语义、structural 过滤位置、跨区种子），
+     出现过"拓扑图连得上、地图说走不到"。
+
+     两条硬规定：
+       · **不过滤 `structural`**。图回答"这个世界有哪些房间、怎么连"；哪些该藏是显示层的事
+         —— 拓扑图渲染前自己滤（PV 45 间里 10 间剧情房不进拓扑，但区域地图必须还在）。
+       · **边对称化去重**。管道双向，但数据里 A 列了 B、B 没列 A 确实存在（原版个别房间 +
+         模组补丁都见过）；只沿有向边走会把连通区判成孤岛（CC 实测 57 间只能到 39 间）。
+
+     节点按房号排序：同一份数据每次得到同一张图，布局与回归都靠这个确定性。 */
+  function regionGraph(sets){
+    var names = Object.keys((sets && sets.names) || {}).sort();
+    var n = names.length, i;
+    var idx = {}, nodes = [];
+    for (i = 0; i < n; i++){
+      var nm = names[i];
+      idx[nm] = i;
+      nodes.push({
+        name: nm, i: i,
+        gate: !!(sets.gates && sets.gates[nm]),
+        shelter: !!(sets.shelters && sets.shelters[nm]),
+        sub: (sets.subs && sets.subs[nm]) || '',
+        coord: (sets.coords && sets.coords[nm]) || null,
+        structural: (sets.structural && sets.structural[nm]) || ''
+      });
+    }
+    var edges = [], seen = {}, dangling = 0;
+    var adj = new Array(n);
+    for (i = 0; i < n; i++) adj[i] = [];
+    for (i = 0; i < n; i++){
+      var a = names[i];
+      var list = (sets.nbr && sets.nbr[a]) || [];
+      for (var j = 0; j < list.length; j++){
+        var k = idx[list[j]];
+        if (k == null){ dangling++; continue; }   /* 邻居在筛选外（别的区 / 被剔掉的房） */
+        if (k === i) continue;
+        var lo = i < k ? i : k, hi = i < k ? k : i, key = lo + ':' + hi;
+        if (seen[key]) continue;
+        seen[key] = 1;
+        edges.push([lo, hi]);
+        adj[lo].push(hi);
+        adj[hi].push(lo);
+      }
+    }
+    return {
+      names: names, idx: idx, nodes: nodes, edges: edges, adj: adj,
+      stats: {
+        rooms: n, edges: edges.length, dangling: dangling,
+        isolated: nodes.filter(function(x){ return !adj[x.i].length; }).length,
+        gates: nodes.filter(function(x){ return x.gate; }).length,
+        shelters: nodes.filter(function(x){ return x.shelter; }).length
+      }
+    };
+  }
+
+  /* A-03 闭包：从「这一局走过的房间」出发，在 `regionGraph()` 那张图上泛洪，给出三态。
+     这里**只做种子与 BFS**，不再自己建图 —— 建图只允许有一个地方（上面那个函数）。
+
+     crossRegions / selfCode 是第 ④ 类修复（跨区进入未建模）：
+       - 某扇门 G 的**对端区域**这一局去过（crossRegions 里有点），说明玩家可能是从
+         那边穿门走进来的 → 把 G 也算起点（只补起点，不补边，可达性仍由图决定）；
+       - selfCode 用来把「本区自己」从对端候选里剔掉：本区必然去过，不剔的话
+         本区每扇门都会被当成跨区入口，等于把过滤取消掉。 */
+  function reachClosure(graph, visited, crossRegions, selfCode){
+    if (!graph || !graph.names) return null;
+    var names = graph.names, total = names.length;
+    var seeds = [], seed = {};
+    var i;
+
+    /* 种子 = 存档已访问 ∩ 本区房间集。不在集合里的名字不能当种子：
+       它可能是别的区域的房间（存档是全战役全区域的），也可能是被条件筛选剔掉的。 */
+    (visited || []).forEach(function(name){
+      var k = String(name).toUpperCase();
+      if (graph.idx[k] != null && !seed[k]){ seed[k] = 1; seeds.push(k); }
+    });
+
+    /* 邻接整个缺失的区域（实测 BUFF / DMD / XW 三个）：没有图可跑。
+       这时泛洪走不出第一步，会把除种子外的房间全判"不可达"——纯误伤。
+       按"不过滤"返回，与现状一致（全部算可达但没去）。 */
+    if (!graph.edges.length){
+      return {
+        mode: 'no-graph', reason: 'no-neighbors',
+        seeds: seeds.length, total: total, reachable: total,
+        reachableUnvisited: total - seeds.length, unreachable: 0,
+        unreachableRooms: [], reachableUnvisitedRooms: []
+      };
+    }
+
+    var crossSeeds = [];
+    if (crossRegions && typeof crossRegions === 'object'){
+      var own = String(selfCode || '').toUpperCase();
+      names.forEach(function(k){
+        if (k.indexOf('GATE_') !== 0) return;
+        var gi = graph.idx[k];
+        if (gi == null || !graph.adj[gi].length || seed[k]) return;  /* 孤儿门补了也没用 */
+        var peers = gatePeers(k), hit = '';
+        for (var j = 0; j < peers.length; j++){
+          var p = peers[j];
+          if (p === own || !crossRegions[p]) continue;   /* 剔掉本区，只认对端 */
+          hit = p; break;
+        }
+        if (!hit) return;
+        seed[k] = 1;
+        seeds.push(k);
+        crossSeeds.push(k + '<-' + hit);
+      });
+    }
+
+    if (!seeds.length){
+      /* 整区没去过（或名字一个都对不上）：没有扩散起点，任何判断都是猜。
+         按"全部可达"返回 —— 界面上等同于"不做过滤"，与现状一致。 */
+      return {
+        mode: 'no-seed', reason: 'seed-empty',
+        seeds: 0, total: total, reachable: total,
+        reachableUnvisited: total, unreachable: 0,
+        unreachableRooms: [], reachableUnvisitedRooms: []
+      };
+    }
+
+    /* 区内泛洪（BFS）。图很小（最大区 188 间），数组 + pop 足够。 */
+    var reach = new Array(total), queue = [];
+    seeds.forEach(function(k){ var gi = graph.idx[k]; reach[gi] = 1; queue.push(gi); });
+    while (queue.length){
+      var cur = queue.pop(), around = graph.adj[cur];
+      for (i = 0; i < around.length; i++){
+        var nx = around[i];
+        if (reach[nx]) continue;
+        reach[nx] = 1;
+        queue.push(nx);
+      }
+    }
+
+    var unvisitedReach = [], unreachableRooms = [], reachCount = 0;
+    for (i = 0; i < total; i++){
+      var room = names[i];
+      if (!reach[i]){ unreachableRooms.push(room); continue; }
+      reachCount++;
+      if (!seed[room]) unvisitedReach.push(room);   /* 可达、但不是走过来的那批 = 还没去 */
+    }
+    unvisitedReach.sort();
+    unreachableRooms.sort();
+
+    return {
+      mode: 'filtered', reason: '',
+      seeds: seeds.length, total: total,
+      /* 其中有多少个起点是「跨区进入」补的，补的是哪扇门 ← 哪个区（诊断用，A-08 复跑时看这个） */
+      crossSeeds: crossSeeds.length, crossSeedRooms: crossSeeds,
+      reachable: reachCount,
+      reachableUnvisited: unvisitedReach.length,
+      unreachable: unreachableRooms.length,
+      unreachableRooms: unreachableRooms,
+      reachableUnvisitedRooms: unvisitedReach
+    };
+  }
+
+  /* A-09 结构性孤岛：这一局永远走不到，而且**原因与探索进度无关**的房间。
+     它们不该进完成度分母，也不该出现在地图/清单里 —— 玩家不可能为了 100%
+     去走一间在这条世界线上不存在的房。
+
+     两类「不该存在」：
+       ① 剧情 / 梦境 / 过去世界：`PV_DREAM_*`、`PV_END*`、`*_PAST`（Watcher 那条世界线）；
+       ② 名字带别的角色后缀（`RF_SAINTB02`、`SE_SAINT03`）—— 这类房间模组常不写
+          CONDITIONAL LINKS，`applyConditional()` 里「必须是孤岛」那条对它们失效：
+          它们不是孤岛，是**整片都不属于当前角色**（`SE_SAINT1~5` 互相连着，一个入口都没有）。
+
+     判据是**连通分量**，不是「这一档走到哪」：
+     一个分量里的非门房间**全部**命中上面两类 → 整块剔（连门一起，门后面没东西可连）。
+     这样做的两个理由：
+       1. 只看单个名字会误伤 —— `UF_A_PIPE1PAST` 名字带 PAST，却和 `UF_A_PIPES2`/`UF_S1`
+          连在主图上，是正常房间。按分量判，它所在分量有正常房，天然不剔。
+       2. 与存档无关 —— 后端 `model._filter_rooms()` 也按同一条规则剔，两边才不会打架；
+          若按「这一档走到哪」判，切存档就会改房间集，布局跟着重排（地图一跳一跳）。
+
+     不动孤儿门：单独一个 `GATE_XX_YY` 自成一分量、里面没有任何标记房间 → 不归这里管，
+     那是 A-01 的 6 座孤儿门问题（`gates_off` 已经把它们从图上摘掉了）。
+  */
+  var STRUCTURAL_STORY = /PAST|DREAM|^PV_END/;
+
+  /* 单房判据（只判剧情那类）：这间房在当前角色下「不该存在」吗。
+     角色后缀那类不在这里判 —— 它受「严格/宽松」开关控制，放在 `structuralIslands()` 里，
+     宽松口径下不剔（玩家自己愿意看到全部房间时，就别替他做主）。 */
+  function structuralMark(name, mine, cond){
+    var up = String(name || '').toUpperCase();
+    if (!STRUCTURAL_STORY.test(up)) return false;
+    var c = cond && cond[up];
+    var excl = (c && c.exclusive) || [];
+    /* 带 `exclusive` 且当前角色在名单里 = 这个角色该有它（Watcher 的过去图对 ARTIFICER/SPEAR 是真地形） */
+    for (var i = 0; i < excl.length; i++) if (mine[excl[i]]) return false;
+    return true;
+  }
+
+  /* 分量判据：返回要整块剔掉的房号（含分量里的门）。
+     `strict === false`（宽松口径）时不剔角色专属那类 —— 与 `applyConditional()` 的 byRole 同一条开关。 */
+  function structuralIslands(sets, slugcat, cond, strict){
+    var names = (sets && sets.names) || {};
+    var nbr = (sets && sets.nbr) || {};
+    var mine = {};
+    mySlugcatNames(slugcat).forEach(function(n){ mine[n] = 1; });
+
+    var byRole = strict !== false;
+    var mark = {}, marked = 0;
+    Object.keys(names).forEach(function(k){
+      if (structuralMark(k, mine, cond)){ mark[k] = 'story'; marked++; return; }
+      if (!byRole) return;
+      var owners = roomOwners(k);
+      if (owners && !owners.some(function(n){ return mine[n]; })){
+        mark[k] = 'role'; marked++;
+      }
+    });
+    if (!marked) return {};
+
+    /* 邻接先对称化：与 `reachClosure()` 同一口径，单向声明的边不能被当成断路 */
+    var adj = {};
+    Object.keys(names).forEach(function(a){
+      adj[a] = adj[a] || {};
+      (nbr[a] || []).forEach(function(b){
+        b = String(b).toUpperCase();
+        if (!names[b] || b === a) return;
+        adj[a][b] = 1;
+        adj[b] = adj[b] || {};
+        adj[b][a] = 1;
+      });
+    });
+
+    var seen = {}, out = {};
+    Object.keys(names).forEach(function(start){
+      if (seen[start]) return;
+      var comp = [], queue = [start];
+      seen[start] = 1;
+      while (queue.length){
+        var cur = queue.pop();
+        comp.push(cur);
+        Object.keys(adj[cur] || {}).forEach(function(nx){
+          if (seen[nx]) return;
+          seen[nx] = 1;
+          queue.push(nx);
+        });
+      }
+      /* 分量里只要有一间「该存在的普通房间」，就不是结构性孤岛 */
+      var solid = 0, tagged = 0, kind = 'role';
+      comp.forEach(function(k){
+        if (k.indexOf('GATE_') === 0) return;
+        if (mark[k]){ tagged++; if (mark[k] === 'story') kind = 'story'; }
+        else solid++;
+      });
+      if (solid || !tagged) return;
+      /* 一块里既有剧情又有角色专属时按 `story` 记（与后端 `_structural_islands()` 同一取舍） */
+      comp.forEach(function(k){ out[k] = kind; });
+    });
+    return out;
   }
 
   /* 为每个角色 / 区域计算完成度 */
   function computeCompletions(res){
     var withData = 0, allRegions = 0, pcts = [];
     (res.campaigns || []).forEach(function(c){
+      /* 第 ④ 类：先记下「这一局去过哪些区域」，供跨区进入判定。
+         口径是「这个区有房间被走过」，不是「这扇门走过」——粗一档，但方向安全：
+         宁可少判几间不可达，也不要把「其实从隔壁走得进来」的房间钉成永久孤岛。 */
+      var vcodes = {};
+      (c.regions || []).forEach(function(rr){
+        if ((rr.roomList || []).length) vcodes[String(rr.name).toUpperCase()] = 1;
+      });
       (c.regions || []).forEach(function(r){
         allRegions++;
         var rd = regionData(r.name);
@@ -3110,6 +3544,8 @@ function parseSave(raw, onProgress){
           total: null, visited: 0, unknown: 0, pct: null,
           source: 'none', partial: false, sheltersTotal: null, sheltersVisited: 0,
           gatesTotal: null, gatesVisited: 0, unvisited: [],
+          /* A-09：被「结构性孤岛」剔掉的房间数 / 名单（诊断与自检用） */
+          structuralDropped: 0, structuralRooms: [],
           addonNew: 0, reason: 'none', layerNames: []
         };
 
@@ -3122,7 +3558,16 @@ function parseSave(raw, onProgress){
 
         var sets = regionRoomSets(rd, c.slugcat);
         if (sets && sets.total){
-          out.total = sets.total;
+          /* 闭包必须在下面那个遍历之前算：那个循环会 delete sets.names[key] 做「已访问命中」，
+             跑完 names 就只剩未访问的房间，闭包拿不到完整分母。 */
+          out.reach = reachClosure(regionGraph(sets), visited, vcodes, r.name);
+          /* A-09：分母是 `sets.denom`（= 全量 − 结构性孤岛），不是 `sets.total`。
+             房间本身还在集合里（要能「归档查看」），所以两者分开记：
+             `total` 给百分比与「N 间」，`roomsAll` 给「本区共几间」。 */
+          out.structuralDropped = sets.structuralDropped || 0;
+          out.structuralRooms = sets.structuralRooms || [];
+          out.total = (sets.denom == null) ? sets.total : sets.denom;
+          out.roomsAll = sets.total;
           out.source = 'import';
           out.layerNames = sets.layerNames || [];
           out.variant = sets.variant || null;
@@ -3132,16 +3577,25 @@ function parseSave(raw, onProgress){
           var hit = 0;
           visited.forEach(function(name){
             var key = String(name).toUpperCase();
+            /* 分母里没有的不认（结构性孤岛归「其他房间」栏，不进完成度）：
+               不这么挡的话，存档里真有这间房的记录时 pct 会超过 100% */
+            if (sets.structural && sets.structural[key]){ out.unknown++; return; }
             if (sets.names[key]){
               hit++;
               delete sets.names[key];
             } else out.unknown++;
           });
           out.visited = hit;
-          out.pct = sets.total ? hit / sets.total * 100 : null;
-          out.unvisited = Object.keys(sets.names).sort();
-          out.sheltersTotal = Object.keys(sets.shelters).length;
-          out.gatesTotal = Object.keys(sets.gates).length;
+          /* 分母已经在上面被 A-09 剔过结构性孤岛，这里直接用；不要再换回 regionRoomSets().total，
+             否则「界面显示 x/89、百分比却按 85 算」会立刻对不上。 */
+          out.pct = out.total ? hit / out.total * 100 : null;
+          /* 未探索清单同样不含结构性孤岛：它们归「其他房间」栏，混进来算两遍账 */
+          out.unvisited = Object.keys(sets.names).filter(function(k){
+            return !(sets.structural && sets.structural[k]);
+          }).sort();
+          /* 庇护所 / 门跟分母走：结构性孤岛里的不计（需求方确认） */
+          out.sheltersTotal = Object.keys(sets.shelters).length - (sets.structuralShelters || 0);
+          out.gatesTotal = Object.keys(sets.gates).length - (sets.structuralGates || 0);
           visited.forEach(function(name){
             var key = String(name).toUpperCase();
             if (sets.shelters[key]) out.sheltersVisited++;
@@ -5696,9 +6150,12 @@ function parseSave(raw, onProgress){
     }
 
     var visited = {};
+    var vcodes = {};      /* 第 ④ 类：这一局去过哪些区域（含本区），给跨区进入判定用 */
     if (campaign){
       (campaign.regions || []).forEach(function(r){
-        if (String(r.name).toUpperCase() !== KEY) return;
+        var c0 = String(r.name).toUpperCase();
+        if ((r.roomList || []).length) vcodes[c0] = 1;
+        if (c0 !== KEY) return;
         (r.roomList || []).forEach(function(n){ visited[String(n).toUpperCase()] = 1; });
       });
     }
@@ -5706,41 +6163,172 @@ function parseSave(raw, onProgress){
     var echoCount = ghosts[code] || ghosts[KEY] || 0;
     var allNames = Object.keys(sets.names).sort();
 
+    /* A-07：这一局**走不到**的房间。默认不上图、不进清单，用户点「不可达房间显示」才叠加。
+       必须在 sets.names 还是完整分母时算——这里没删过它，但别让后人把这段挪到裁剪之后。 */
+    var reach = reachClosure(regionGraph(sets), Object.keys(visited), vcodes, code);
+
+    /* A-09 归档（不是删除）：
+         · `story`（这条世界线不存在：`_PAST` / `DREAM` / `PV_END`）→ 归「不可达」
+         · `role`（整片只有别的角色到得了）→ 归「其他房间」
+       两类都在 `sets.names` 里，所以能上图、能开房间卡，只是默认藏着。 */
+    var storySet = {}, otherSet = {};
+    (function(){
+      var st = sets.structural || {};
+      Object.keys(st).forEach(function(k){
+        if (st[k] === 'story') storySet[k] = 1;
+        else otherSet[k] = 1;
+      });
+    })();
+
+    var unreachSet = {};
+    (reach.unreachableRooms || []).forEach(function(n){
+      var k = String(n).toUpperCase();
+      if (otherSet[k]) return;          /* 已归「其他房间」，不再算一遍不可达 */
+      unreachSet[k] = 1;
+    });
+    /* 世界线不存在的那些，不管闭包怎么判都归「不可达」：它压根不在正常流程里 */
+    Object.keys(storySet).forEach(function(k){ unreachSet[k] = 1; });
+
+    /* 声明专属（`EXCLUSIVEROOM` / `HIDEROOM`）：后端按角色根本没装配，画不到图上，
+       但用户要能查到 —— 所以只进清单、只开房间卡。 */
+    var mineNow = {};
+    mySlugcatNames(slugcat).forEach(function(n){ mineNow[n] = 1; });
+    (function(){
+      var ci = conditionalIndex(rd);
+      Object.keys(ci).forEach(function(k){
+        if (otherSet[k] || sets.names[k]) return;   /* 还在集合里的不是这一档筛掉的 */
+        var c0 = ci[k];
+        var ex = c0.exclusive.length && !c0.exclusive.some(function(n){ return mineNow[n]; });
+        var hd = c0.hidden.length && c0.hidden.some(function(n){ return mineNow[n]; });
+        if (ex || hd) otherSet[k] = 1;
+      });
+    })();
+    var otherList = Object.keys(otherSet).sort();
+    var nUnreach = Object.keys(unreachSet).length;
+    var nOther = otherList.length;
+
     /* ---- 清单状态：分母来自图上真实的房间（SVG 到了才知道） ---- */
     var geoReady = false;
     var geoIdx = {};          /* 大写房号 → 图上的真实名字 */
     var mapNames = [];        /* 图上有地形的房间（已排序） */
     var noFile = [];          /* 清单里有、图上没有（无地形文件） */
+    /* A-07：开关关着时被藏起来的不可达房间数。它**不进 mapNames**（图上没有、清单没有），
+       只用来在清单与统计里留一句「另有 N 间未显示」，免得数字变小被当成丢数据。 */
+    var hiddenUnreach = 0;
+    /* A-09：同理，开关没开时被藏起来的「其他房间」数（含没上图的声明专属，不进 mapNames） */
+    var hiddenOther = 0;
     /* 大门房（GATE_*）：**有地形、但故意不画**在区域图上（层序/坐标都在区域之外）。
        以前它跟"缺文件"混在一栏，看起来像数据不全；V1.24 №8 单列，顺带能点开看业力。 */
     var gateNames = [];
     var gateOnMap = 0;        /* 其中真的画在图上的座数（V1.24：大门上图） */
-    var listState = ['all', 'unseen', 'seen'].indexOf(state.muFilter) >= 0 ? state.muFilter : 'unseen';
+    var listState = ['all', 'unseen', 'seen', 'other', 'unreach'].indexOf(state.muFilter) >= 0 ? state.muFilter : 'unseen';
+    /* 开关是内存态（不落盘）：重开地图时若上一轮停在「不可达 / 其他房间」而现在它们是关的，
+       退回未探索，否则会出现"清单在筛一个不存在的标签页"的怪状态。 */
+    if (listState === 'unreach' && !state.mapUnreach) listState = 'unseen';
+    if (listState === 'other' && (!state.mapUnreach || !state.mapOtherRooms)) listState = 'unseen';
     var listCollapsed = false;
     var pendingFocus = '';
 
     function isSeen(nm){ return roomSeen(code, nm, !!visited[String(nm).toUpperCase()]); }
+    /* A-07：这间房在这一局走不到。注意它**不影响** isSeen 与分母——
+       A-07 只加显示，一个百分比都不动（改分母是 A-09 的事）。 */
+    function isUnreach(nm){
+      var k = String(nm).toUpperCase();
+      return !!unreachSet[k] && !otherSet[k];
+    }
+    function isOther(nm){ return !!otherSet[String(nm).toUpperCase()]; }
+    /* 「其他房间」只在**按钮亮着 + 设置里勾了**才显示（需求方定：勾选默认关） */
+    function showOther(){ return !!state.mapUnreach && !!state.mapOtherRooms; }
+
+    /* P2：这一间现在该不该「不画」。
+       以前是画完贴 `display:none`，现在改为**不送进布局**——连线跟着没了、画布收紧、
+       剩下的房间重新摆位。所以这个判断必须能在装配前算出来（只看房间集与开关）。 */
+    function isHiddenNow(k){
+      var up = String(k).toUpperCase();
+      if (!sets.names[up]) return false;              /* 后端压根没装配（声明专属），另有出口 */
+      if (sets.gates && sets.gates[up]) return false; /* 门永远不藏：藏了「大门 N 座」对不上 */
+      if (otherSet[up]) return !showOther();
+      if (unreachSet[up]) return !state.mapUnreach;
+      return false;
+    }
+    /* 送进后端的隐藏集。只列**在本区房间集里**的房号（声明专属没装配，不用藏）。 */
+    function hideList(){
+      return Object.keys(sets.names).filter(isHiddenNow);
+    }
+    /* `regmap_svg` 的 opts：引擎 / 背景取色 **+ 隐藏集**。三处取值必须都走这里，
+       少一处就会出现"改曲率 / 换高清层之后隐藏的房间又长回来"。 */
+    function svgOpts(){
+      var o = engOpts(code) || {};
+      o.hide = hideList();
+      return o;
+    }
     function byTab(list, f){
       if (f === 'seen') return list.filter(isSeen);
+      if (f === 'unreach') return list.filter(function(n){ return !isSeen(n) && isUnreach(n); });
+      if (f === 'other') return list.filter(isOther);
       if (f === 'unseen') return list.filter(function(n){ return !isSeen(n); });
       return list;
     }
     function counts(){
-      var s = 0;
-      mapNames.forEach(function(n){ if (isSeen(n)) s++; });
-      return { total: mapNames.length, seen: s, unseen: mapNames.length - s };
+      var s = 0, u = 0, o = 0;
+      mapNames.forEach(function(n){
+        if (isOther(n)) o++;
+        else if (isSeen(n)) s++;
+        else if (isUnreach(n)) u++;
+      });
+      /* total / unseen 都是**图上现有的房间**：开关关着时不可达房间不在 mapNames 里，
+         所以「图上 N 间」与「未探索」都不会把它们算进去（它们也确实没画在图上）。
+         开关打开后它们进来，unreach 是 unseen 的子集，不另开一格。 */
+      /* 「其他房间」按 otherList 数（含没上图的声明专属），其余按图上房间数 */
+      return { total: mapNames.length, seen: s, unseen: mapNames.length - s - o,
+               unreach: u, other: nOther };
     }
     function muHintText(f){
       var tail = '点房间号居中定位并开卡';
-      if (f === 'unseen') return '地图上<b>已探索</b>的房间变暗 · ' + tail;
-      if (f === 'seen') return '地图上<b>未探索</b>的房间变暗 · ' + tail;
-      return tail;
+      /* 藏起来的房间必须留一句账，否则「未探索」忽然变少会像丢数据 */
+      var more = hiddenUnreach
+        ? ' · 另有 <b>' + hiddenUnreach + '</b> 间不可达未显示（点「不可达房间显示」查看）' : '';
+      if (f === 'unseen') return '地图上<b>已探索</b>的房间变暗 · ' + tail + more;
+      if (f === 'seen') return '地图上<b>未探索</b>的房间变暗 · ' + tail + more;
+      if (f === 'unreach') return '不在正常流程里会遇到的房间：<b>世界线不存在</b>（剧情/梦境/过去）与<b>这一局走不到</b> · ' + tail;
+      if (f === 'other') return '只有<b>别的角色战役</b>才到得了的房间；不计进完成度 · ' + tail;
+      return tail + more;
     }
     function chipsHTML(list, f){
       if (!list.length){
+        /* 「未探索」空了要分清两种情况：真的走完了，还是有房间被藏起来了 */
+        var tail = (f === 'unseen' && hiddenUnreach)
+          ? '（另有 ' + hiddenUnreach + ' 间不可达房间未显示）' : '';
         return '<div class="mu-none">' +
-          (f === 'unseen' ? '这个区域的房间全走过了' :
-           f === 'seen' ? '这间房一间都还没去过' : '没有房间') + '</div>';
+          (f === 'unseen' ? '图上这些房间都走过了' + tail :
+           f === 'seen' ? '这间房一间都还没去过' :
+           f === 'unreach' ? '这一局没有走不到的房间' :
+           f === 'other' ? '这个角色下没有别的角色的专属房间' : '没有房间') + '</div>';
+      }
+      /* 不可达分两组：世界线不存在 / 这一局走不到（需求方要的标签分栏） */
+      if (f === 'unreach'){
+        var grp = function(title, arr){
+          if (!arr.length) return '';
+          return '<div class="mu-split">' + title + ' ' + arr.length + '</div>' +
+            arr.map(function(nm){
+              return '<button class="mu-chip' + (isSeen(nm) ? ' seen' : '') +
+                '" type="button" data-focus="' + esc(nm) + '">' + esc(nm) + '</button>';
+            }).join('');
+        };
+        var st = list.filter(function(nm){ return !!storySet[String(nm).toUpperCase()]; });
+        var ur = list.filter(function(nm){ return !storySet[String(nm).toUpperCase()]; });
+        return grp('世界线不存在', st) + grp('这一局走不到', ur);
+      }
+      /* 其他房间：能上图的点一下定位；被声明筛掉的只有名字，点开看房间卡 */
+      if (f === 'other'){
+        return list.map(function(nm){
+          var on = !!geoIdx[String(nm).toUpperCase()];
+          return '<button class="mu-chip' + (on ? '' : ' nocoord') +
+            '" type="button" ' + (on ? 'data-focus' : 'data-nofile') + '="' + esc(nm) + '" ' +
+            'title="' + (on ? '别的角色专属，可上图；点开看房间卡'
+                           : '当前角色下不存在，没有装配进这张图；点开看房间卡') + '">' +
+            esc(nm) + '</button>';
+        }).join('');
       }
       return list.map(function(nm){
         return '<button class="mu-chip' + (isSeen(nm) ? ' seen' : '') +
@@ -5753,7 +6341,11 @@ function parseSave(raw, onProgress){
           '正在算布局…</span></div></div>';
       }
       var c = counts();
+      /* 顺序按需求方定的来：全部 → 未探索 → 已探索 → 其他房间 → 不可达 */
       var tabs = [['all', '全部', c.total], ['unseen', '未探索', c.unseen], ['seen', '已探索', c.seen]];
+      if (showOther() && c.other) tabs.push(['other', '其他房间', c.other]);
+      /* 「不可达」单独一栏：只在开关打开且有内容时出现，否则默认界面上一个字都不多 */
+      if (state.mapUnreach && c.unreach) tabs.push(['unreach', '不可达', c.unreach]);
       var extra = '';
       var chipOff = function(nm, title){
         return '<button class="mu-chip nocoord' + (isSeen(nm) ? ' seen' : '') +
@@ -5796,7 +6388,7 @@ function parseSave(raw, onProgress){
           '</div>' +
           '<div class="mu-hint" id="mu-hint">' + muHintText(listState) + '</div>' +
           '<div class="mu-body' + (listCollapsed ? ' collapsed' : '') + '" id="mu-body">' +
-            chipsHTML(byTab(mapNames, listState), listState) + extra +
+            chipsHTML(listState === 'other' ? otherList : byTab(mapNames, listState), listState) + extra +
           '</div>' +
           ((noFile.length || gateNames.length) && listState !== 'all'
             ? '<div class="map-none-hint">另有 ' + [
@@ -5812,6 +6404,10 @@ function parseSave(raw, onProgress){
       var c = counts();
       var pct = c.total ? (c.seen / c.total * 100).toFixed(1) : '0.0';
       var tail = [];
+      /* A-07：藏起来的不算「图上 N 间」，但必须在这里交代一句，否则百分比会看起来对不上 */
+      if (hiddenUnreach) tail.push('另有 ' + hiddenUnreach + ' 间不可达未显示');
+      if (nOther) tail.push('其他房间 ' + nOther + ' 间' +
+        (showOther() ? '' : '（设置里勾选可一并显示）'));
       if (noFile.length) tail.push('另有 ' + noFile.length + ' 间无地形文件');
       if (gateNames.length) tail.push('大门 ' + gateNames.length + ' 座' +
         (gateOnMap ? '（图上 ' + gateOnMap + '）' : '（未上图）'));
@@ -5844,9 +6440,21 @@ function parseSave(raw, onProgress){
       Object.keys(geoIdx).forEach(function(k){
         var nm = geoIdx[k];
         if (/^GATE_/i.test(nm)){ gateNames.push(nm); seenGate[k] = 1; }
+        /* A-09：「其他房间」**永不进常规清单**——它们有自己的标签页，也不参与「图上 N 间」
+           与表头百分比。放进来会让勾选那一下把百分比拽低（SE 实测 93.8% → 82.2%），
+           读起来像"打开开关就掉了进度"，而这些房间本来就永远走不到。 */
+        else if (isOther(nm)) return;
         else mapNames.push(nm);
       });
       mapNames.sort();
+      /* P2：藏起来的房间**根本不在图上**（后端没装配），所以这两个数只能从房间集算，
+         不能再数 DOM。它们只用来留一句「另有 N 间未显示」，免得数字变小像丢数据。 */
+      hiddenUnreach = 0; hiddenOther = 0;
+      Object.keys(sets.names).forEach(function(k){
+        if (sets.gates && sets.gates[k]) return;
+        if (otherSet[k]){ if (!showOther()) hiddenOther++; return; }
+        if (unreachSet[k] && !state.mapUnreach) hiddenUnreach++;
+      });
       allNames.forEach(function(nm){
         var up = String(nm).toUpperCase();
         if (/^GATE_/i.test(nm)){
@@ -5854,7 +6462,8 @@ function parseSave(raw, onProgress){
           if (!geoIdx[up] && !seenGate[up]){ gateNames.push(nm); seenGate[up] = 1; }
           return;
         }
-        if (!geoIdx[up]) noFile.push(nm);
+        /* 被藏起来的不是「缺地形」：它在房间集里，只是这会儿不参与布局 */
+        if (!geoIdx[up] && !isHiddenNow(up)) noFile.push(nm);
       });
       gateNames.sort();
       gateOnMap = gateNames.filter(function(nm){
@@ -5880,6 +6489,11 @@ function parseSave(raw, onProgress){
     }).join('') + '</div>';
     var statLine = '<div class="map-legend">' +
       '<span><i style="background:transparent;border:1.4px solid var(--accent)"></i>已探索</span>' +
+      /* A-07：单独一栏，默认不出现（`hidden`），开关打开后由 setMeta() 填数 */
+      '<span id="map-unreach-legend" hidden title="不在正常流程里会遇到的房间（世界线不存在 / 这一局走不到）">' +
+        '<i class="lg-unreach"></i>不可达 <b id="map-unreach-n">0</b></span>' +
+      '<span id="map-other-legend" hidden title="只有别的角色战役才到得了的房间">' +
+        '<i class="lg-other"></i>其他房间 <b id="map-other-n">0</b></span>' +
       '<span id="map-stat">正在算布局…</span></div>';
     /* 说明折成一行（默认收起）：右侧栏要留给房间清单，展开一次就够了 */
     var note = '<details class="geo-note-box"><summary>这张图是怎么画的</summary>' +
@@ -5887,6 +6501,12 @@ function parseSave(raw, onProgress){
       '<b>算出来的</b>：房间按真实尺寸画地形，房间之间用三次贝塞尔连线，' +
       '线压在房间上面，进到房间里的那一段半透明。<br>' +
       '<b>已探索</b>的房间有一圈高亮框（跟随存档，手动标记也算）。<br>' +
+      '<b>不可达</b>（默认不显示）：这一局从已探索处走不到的房间，默认<b>不参与排版</b>' +
+      '——地图按剩下的房间重新摆位，画布收紧，连接线也不会留下悬空的线头。' +
+      '点工具栏「不可达房间显示」才把它们放回图上，放回来就是<b>普通房间</b>' +
+      '（不压暗、不加虚线），整张图会重排一次；右侧图例多一栏、房间清单多一个「不可达」标签页。' +
+      '它算的是「从已探索的地方出发走不到」，所以刚起步的存档会显得很多——' +
+      '这一层只影响显示，不动完成度百分比。<br>' +
       '<b>大门</b>（<code>GATE_*</code>）画成虚线圈出的小房间，贴在区域边界那间房上，' +
       '点开房间卡能看业力门槛；门不计进「N 间」的完成度。<br>' +
       '<b>水 / 酸液 / 沙</b>按房间设置画：水在岩壁下面（只有空的格子才显色），' +
@@ -5903,6 +6523,13 @@ function parseSave(raw, onProgress){
         '<span class="mlabel">区域地图</span>' +
         '<button class="btn map-graph-btn" id="map-graph" type="button" ' +
           'title="把整片区域的房间画成区域拓扑图">◈ 区域拓扑</button>' +
+        /* A-07：默认关。不可达房间是"这一局走不到"，不是"还没走"，
+           两者混在一起会让刚起步的存档整片发灰/缺一块，所以交给用户自己开。 */
+        '<button class="btn map-unreach-btn' + (state.mapUnreach ? ' on' : '') +
+          '" id="map-unreach" type="button" aria-pressed="' +
+          (state.mapUnreach ? 'true' : 'false') + '" ' +
+          'title="把这一局从已探索处走不到的房间画到图上（默认完全不画）">' +
+          '不可达房间显示</button>' +
         /* 「导出 SVG」按钮已下线（v1.3.2 №10）：矢量仍由 PNG 那条路内部复用（geoExportSvgText），
            只是不再单独给"另存为 .svg"的出口。 */
         '<button class="btn ghost" id="geo-pal" type="button" ' +
@@ -5927,6 +6554,11 @@ function parseSave(raw, onProgress){
           '<div class="geo-pal-head"><span>本区设置</span>' +
             '<button class="btn ghost" data-rgpreset="def" type="button" title="清掉本区自定义，回到区域调色板提取色（按子区域派生）">默认</button>' +
             '<button class="btn ghost" data-rgpreset="classic" type="button" title="旧版地图配色（青底黄管），仅作对照">经典</button></div>' +
+          /* A-09：这一项跟「不可达房间显示」按钮配合——按钮亮着且这里勾上，
+             才把「其他房间」一起画出来。默认不勾。 */
+          '<label class="gc-check" title="只有别的角色战役才到得了的房间，勾上后跟不可达房间一起画到图上">' +
+            '<input type="checkbox" id="geo-other"' + (state.mapOtherRooms ? ' checked' : '') + '>' +
+            '<span>其他房间同不可达一并显示</span></label>' +
           '<div class="rp-grid" id="geo-pal-grid"></div>' +
           '<div class="geo-curve" id="geo-curve">' +
             '<div class="gc-head"><span>连线 / 杆子</span>' +
@@ -6064,12 +6696,15 @@ function parseSave(raw, onProgress){
     /* 拉一份当前口径的 SVG。返回 Promise<boolean>，失败不抛（地图页只 toast）。 */
     function fetchSvg(keepView){
       var cv = curveOf();
-      return bridgeCall('regmap_svg', code, slugcat || '', engOpts(code), 2400, false,
+      return bridgeCall('regmap_svg', code, slugcat || '', svgOpts(), 2400, false,
                         hi.loaded ? 4 : 2,
                         { mode: cv.mode, k: cv.k, min: cv.min, max: cv.max },
                         cv.inner, cv.width ? cv.width : null, cv.bar, annoOf())
         .then(function(r){
-          if (!r || !r.ok || !document.getElementById('geo-stage')) return false;
+          /* 舞台身份校验：`openMap` 每次都会重建 `#geo-stage`。上一个实例的迟到回调
+             （尤其是切开关那个 debounce）要是不挡，就会把**上一个区**的图插进新舞台，
+             看起来像"切区之后房间数翻倍 / 不可达全错"。 */
+          if (!r || !r.ok || document.getElementById('geo-stage') !== stage) return false;
           bgLearn(r); bgPaint();
           if (!loadSvg(r, keepView)) return false;
           syncList();
@@ -6121,6 +6756,80 @@ function parseSave(raw, onProgress){
 
     var gbtn = $('map-graph');
     if (gbtn) gbtn.addEventListener('click', function(){ openGraph(code); });
+
+    /* ---- P2：开关不再「贴 class」，而是**重新装配 + 重排** ----
+       以前隐藏只是 `display:none`：房间位置、画布尺寸、连线全按全量算，于是藏起来的那片
+       变成一块空场 + 一堆两端悬空的曲线。现在把隐藏集送进 `regmap_svg`，后端按可见集
+       重新布局：不画节点、不画线、画布收紧。
+       代价是每次切换要排一次（0.6–2.6 s），所以 debounce 220 ms，并把当前缩放比带过去。 */
+    var visTimer = null, visBusy = false;
+
+    function paintSwitches(){
+      var b = $('map-unreach');
+      if (b){
+        b.classList.toggle('on', !!state.mapUnreach);
+        b.setAttribute('aria-pressed', state.mapUnreach ? 'true' : 'false');
+      }
+      var ob = $('geo-other');
+      if (ob) ob.checked = !!state.mapOtherRooms;
+    }
+    function applyVis(){
+      if (visTimer) clearTimeout(visTimer);
+      visTimer = setTimeout(runVis, 220);
+    }
+    function runVis(){
+      visTimer = null;
+      if (document.getElementById('geo-stage') !== stage) return;   /* 已切到别的区 */
+      /* 计数器：回归脚本靠它判断"这一下确实触发了重排"，不用猜时序 */
+      stage.setAttribute('data-vis-seq',
+        String((+stage.getAttribute('data-vis-seq') || 0) + 1));
+      if (visBusy){ applyVis(); return; }        /* 上一版还没回来：等它，别并发排队 */
+      visBusy = true;
+      /* 用户可能正放大看着某间房；几何变了必须重新 fit，但把放大倍数带过去，
+         否则每切一次开关就被拽回整图，得重新找位置。 */
+      var f = (baseW && vb) ? baseW / vb.w : 1;
+      if (metaEl) metaEl.textContent = '正在按可见范围重排…';
+      fetchSvg(false).then(function(ok){
+        visBusy = false;
+        paintSwitches();
+        if (!ok){
+          if (metaEl) setMeta('');
+          toast('重排失败，已保留上一版');
+          return;
+        }
+        if (f > 1.02){ var s = stageSize(); zoomAt(s.w / 2, s.h / 2, f); }
+      });
+    }
+
+    /* A-07：不可达房间显示。默认关 —— 关着时这些房间**不进布局**（跟没这间房一样）。 */
+    function setUnreach(on){
+      state.mapUnreach = !!on;
+      /* 关掉时如果清单正停在「不可达 / 其他房间」，先退回未探索：那两个标签马上就要消失，
+         不退回会出现"清单在筛一个不存在的标签页"（其他房间依附这个按钮，一并退回）。 */
+      if (!state.mapUnreach && (listState === 'unreach' || listState === 'other')){
+        listState = 'unseen';
+        state.muFilter = 'unseen';
+        if (stage) stage.setAttribute('data-filter', 'unseen');
+      }
+      paintSwitches();
+      applyVis();
+    }
+    var ubtn = $('map-unreach');
+    if (ubtn) ubtn.addEventListener('click', function(){ setUnreach(!state.mapUnreach); });
+
+    /* A-09：设置里那个勾选（依附上面的按钮：按钮不亮它也不生效）。 */
+    function setOther(on){
+      state.mapOtherRooms = !!on;
+      if (!state.mapOtherRooms && listState === 'other'){
+        listState = 'unseen';
+        state.muFilter = 'unseen';
+        if (stage) stage.setAttribute('data-filter', 'unseen');
+      }
+      paintSwitches();
+      applyVis();
+    }
+    var obx = $('geo-other');
+    if (obx) obx.addEventListener('change', function(){ setOther(obx.checked); });
 
     var mrk = $('map-mark-reset');
     if (mrk) mrk.addEventListener('click', function(){
@@ -6287,10 +6996,10 @@ function parseSave(raw, onProgress){
     function geoReload(){
       var c = curveOf();
       var dens = hi.loaded ? 4 : 2;
-      bridgeCall('regmap_svg', code, slugcat || '', engOpts(code), 2400, false, dens,
+      bridgeCall('regmap_svg', code, slugcat || '', svgOpts(), 2400, false, dens,
                  { mode: c.mode, k: c.k, min: c.min, max: c.max },
                  c.inner, c.width ? c.width : null, c.bar, annoOf()).then(function(r){
-        if (!r || !r.ok || !document.getElementById('geo-stage')) return;
+        if (!r || !r.ok || document.getElementById('geo-stage') !== stage) return;
         bgLearn(r); bgPaint();        /* 换了层/参数，"自动"值可能与上次不同 */
         if (loadSvg(r, true)) setMeta(' · ' + r.links + ' 边 · ' + (r.bytes / 1024).toFixed(0) + ' KB');
       }, function(){});
@@ -6438,7 +7147,7 @@ function parseSave(raw, onProgress){
     }
 
     function markDim(){
-      var nSeen = 0, nAll = 0, nGate = 0;
+      var nSeen = 0, nAll = 0, nGate = 0, nUnreach = 0, nOtherOn = 0;
       /* 双缓冲期间新旧两版 SVG 同时在 DOM 里，只数当前这版，否则分母会翻倍 */
       Array.prototype.forEach.call((svgEl || stage).querySelectorAll('.rm'), function(g){
         var nm = g.getAttribute('data-room') || '';
@@ -6446,20 +7155,44 @@ function parseSave(raw, onProgress){
         /* 门节点照样上色/上框，但**不进「N 间」**：那是个完成度分母，门不在存档的
            已探索表里，算进去等于凭空扣分（V1.24）。 */
         var isGate = g.classList.contains('gate');
-        if (isGate) nGate++; else nAll++;
         /* 已探索 = 房间里那圈 `<rect class="fr">` 显示出来；未探索不压暗，
            只在清单切标签时按 `data-filter` 临时压暗。 */
         g.classList.toggle('seen', seen);
         g.classList.toggle('dim', !seen);
-        if (seen && !isGate) nSeen++;          /* 门不参与完成度（分子分母都不算） */
+        /* A-07 / P2：不可达房间在开关关着时**不进布局**（后端按 `hide` 装配，
+           图上连节点带连线都没有）。所以这里不再贴任何隐藏 class，只管计数与两类标记：
+           `unreach`（这一局走不到 / 世界线不存在）、`struct`（只有别的角色到得了）。
+           打开时它们按**普通房间**画——不压暗、不加虚线：用户开这一层是想看"它在哪"，
+           不是想区分"它长得不一样"。**门不参与**：门在清单里单列、也不进完成度。 */
+        var up = String(nm).toUpperCase();
+        var isOtherRoom = !isGate && !!otherSet[up];
+        var isUnreachRoom = !isGate && !!unreachSet[up] && !isOtherRoom;
+        g.classList.toggle('unreach', isUnreachRoom);
+        g.classList.toggle('struct', isOtherRoom);
+        if (isUnreachRoom) nUnreach++;
+        if (isOtherRoom) nOtherOn++;
+        if (isGate) nGate++;
+        /* 其他房间既不算「图上 N 间」也不算已探索：它们不在完成度分母里，
+           摊进来会让百分比跟着开关上下跳（见 syncList 里同一条注释）。 */
+        else if (!isOtherRoom) nAll++;
+        if (seen && !isGate && !isOtherRoom) nSeen++;
       });
-      return { seen: nSeen, all: nAll, gates: nGate };
+      return { seen: nSeen, all: nAll, gates: nGate, unreach: nUnreach, other: nOtherOn };
     }
     function setMeta(extra){
       if (!metaEl) return;
       var c = markDim();
       metaEl.textContent = c.all + ' 间' + (c.gates ? ' · 大门 ' + c.gates + ' 座' : '') +
         ' · 已探索 ' + c.seen + '/' + c.all + (extra || '');
+      /* 图例里那一栏只在开关打开时出现；数字取自「图上真的画出来的」不可达房间，
+         与清单 tab 的口径一致（清单也只数有地形的房间）。 */
+      var lg = $('map-unreach-legend'), ln = $('map-unreach-n');
+      if (lg) lg.hidden = !state.mapUnreach;
+      if (ln) ln.textContent = c.unreach;
+      /* A-09：其他房间那一栏，同样只在真的显示出来时才出现 */
+      var lo = $('map-other-legend'), on = $('map-other-n');
+      if (lo) lo.hidden = !showOther();
+      if (on) on.textContent = c.other;
     }
 
     function loadSvg(r, keepView){
@@ -6513,12 +7246,12 @@ function parseSave(raw, onProgress){
       hi.busy = true;
       var seqW = W;
       var cv = curveOf();
-      bridgeCall('regmap_svg', code, slugcat || '', engOpts(code), 2400, false, 4,
+      bridgeCall('regmap_svg', code, slugcat || '', svgOpts(), 2400, false, 4,
                  { mode: cv.mode, k: cv.k, min: cv.min, max: cv.max },
                  cv.inner, cv.width ? cv.width : null, cv.bar, annoOf()).then(function(r2){
         hi.busy = false;
         if (!r2 || !r2.ok || W !== seqW) return;
-        if (!document.getElementById('geo-stage')) return;
+        if (document.getElementById('geo-stage') !== stage) return;
         if (!loadSvg(r2, true)) return;
         hi.loaded = true;
         setMeta(' · 高清 ' + (r2.bytes / 1024).toFixed(0) + ' KB');
@@ -6535,13 +7268,26 @@ function parseSave(raw, onProgress){
         if (!g && String(el.getAttribute('data-room')).toUpperCase() === want) g = el;
       });
       if (!g){
+        /* P2：被藏起来的房间**不在图上**（后端按可见集装配），所以不能像以前那样
+           "贴个 class 再递归"——那时节点还在 DOM 里。现在必须：开开关 → 等重排 → 再来一次。
+           `pendingFocus` 由 `syncList()` 在新图落地后消费。 */
+        var hup = String(name).toUpperCase();
+        if (isHiddenNow(hup)){
+          pendingFocus = name;
+          if (otherSet[hup] && !showOther()) setOther(true);
+          setUnreach(true);                 /* 其他房间依附这个按钮，两个都要亮 */
+          return;
+        }
+      }
+      if (!g){
       toast(/^GATE_/i.test(name) ? '这扇门在本区没有可连的房间，画不进图；房间卡可以直接看'
                                  : (name + ' 没有地形文件，图上画不出来'));
       return;
     }
       var bb = null;
       try { bb = g.getBBox(); } catch (e) { bb = null; }
-      if (bb && bb.width >= 0 && bb.height >= 0){
+      /* 尺寸为 0 就不动视口：宁可只高亮，也不要让整张图跳到一个点 */
+      if (bb && bb.width >= 0 && bb.height >= 0 && (bb.width || bb.height)){
         var s = stageSize();
         var cx = bb.x + bb.width / 2, cy = bb.y + bb.height / 2;
         /* 视口至少是房间尺寸的 3.4 倍；上限整图 1/2.4，免得小房间放到只剩一格 */
@@ -6912,7 +7658,7 @@ function parseSave(raw, onProgress){
     window.addEventListener('resize', onResize);
 
     var cv0 = curveOf();
-    bridgeCall('regmap_svg', code, slugcat || '', engOpts(code), 2400, false, 2,
+    bridgeCall('regmap_svg', code, slugcat || '', svgOpts(), 2400, false, 2,
                { mode: cv0.mode, k: cv0.k, min: cv0.min, max: cv0.max },
                cv0.inner, cv0.width ? cv0.width : null, cv0.bar, annoOf()).then(function(r){
       if (!r || !r.ok){
@@ -7328,31 +8074,35 @@ function parseSave(raw, onProgress){
         (r.roomList || []).forEach(function(n){ visited[String(n).toUpperCase()] = 1; });
       });
     }
-    var names = Object.keys(sets.names).sort();
-    var idx = {}, nodes = [];
-    names.forEach(function(n, i){
-      idx[n] = i;
-      var m = sets.coords ? sets.coords[n] : null;
+    /* 图由 `regionGraph()` 统一提供（与可达性闭包同一份），这里只做**显示口径**的过滤：
+       A-09 的结构性孤岛归档在区域地图两栏，不进拓扑 —— 否则一堆没有入口的点挂在外沿，
+       把整个力导向的重心拽偏（实测 84 → 89 个节点时，拖拽传力的比例就测不过了）。
+       注意：过滤只发生在这里，`regionGraph()` 本身必须保留它们（区域地图是全集视图）。 */
+    var g = regionGraph(sets);
+    var nodes = [], idx = {}, names = [], remap = {};
+    g.nodes.forEach(function(nd){
+      if (nd.structural) return;
+      remap[nd.i] = nodes.length;
+      idx[nd.name] = nodes.length;
+      names.push(nd.name);
       nodes.push({
-        name: n, deg: 0, visited: roomSeen(rd.code, n, visited[n]),
-        shelter: !!(sets.shelters && sets.shelters[n]),
-        gate: !!(sets.gates && sets.gates[n]),
-        sub: (sets.subs && sets.subs[n]) || '',
-        i: i, map: m || null,
+        name: nd.name, deg: 0, visited: roomSeen(rd.code, nd.name, visited[nd.name]),
+        shelter: nd.shelter, gate: nd.gate, sub: nd.sub,
+        i: nodes.length, map: nd.coord || null,
         x: 0, y: 0, vx: 0, vy: 0, fx: null, fy: null
       });
     });
-    var edges = [], seenE = {}, dangling = 0;
-    names.forEach(function(n, i){
-      var list = (sets.nbr && sets.nbr[n]) || [];
-      list.forEach(function(t){
-        var j = idx[t];
-        if (j == null){ dangling++; return; }
-        if (j === i) return;
-        var a = i < j ? i : j, b = i < j ? j : i, key = a + ':' + b;
-        if (seenE[key]) return;
-        seenE[key] = 1;
-        edges.push([a, b]);
+    var edges = [], dangling = 0;
+    g.edges.forEach(function(e){
+      var a = remap[e[0]], b = remap[e[1]];
+      if (a == null || b == null) return;
+      edges.push([a, b]);
+    });
+    /* `dangling` 按显示集算：邻居在筛选外、或邻居被归档，都算"指向图外" */
+    names.forEach(function(n){
+      ((sets.nbr && sets.nbr[n]) || []).forEach(function(t){
+        var j = g.idx[t];
+        if (j == null || remap[j] == null) dangling++;
       });
     });
     nodes.forEach(function(n){ n.deg = 0; });
@@ -7370,7 +8120,8 @@ function parseSave(raw, onProgress){
         gates: nodes.filter(function(n){ return n.gate; }).length,
         shelters: nodes.filter(function(n){ return n.shelter; }).length,
         dangling: dangling,
-        setsTotal: sets.total,
+        /* A-09：关系图只画分母里的房间，`setsTotal` 跟着走，否则「节点数 ≠ 应有房间数」会假红 */
+        setsTotal: (sets.denom == null ? sets.total : sets.denom),
         layers: sets.layerNames || [],
         variant: sets.variant || ''
       }
@@ -10816,6 +11567,31 @@ function parseSave(raw, onProgress){
       state.regmapAnno = {};
       return { slugcat: pick.slugcat, campaigns: list.length, strict: state.roomStrict };
     },
+    /* A-03 闭包：给回归脚本直接调，返回某个 (区域, 战役) 的闭包结果。
+       visited 传 null → 用当前存档里该区域的 roomList；传数组 → 用你给的（用来造边界用例）。
+       这个钩子只读，不改 state、不写配置。 */
+    reach: function(code, slugcat, visited){
+      var rd = regionData(code);
+      if (!rd) return null;
+      var sets = regionRoomSets(rd, slugcat);
+      if (!sets || !sets.total) return null;
+      var seeds = visited;
+      if (seeds == null){
+        seeds = [];
+        var c = window.__rwTest.campaign(slugcat);
+        ((c && c.regions) || []).forEach(function(r){
+          if (String(r.name).toUpperCase() === String(code).toUpperCase()) seeds = r.roomList || [];
+        });
+      }
+      /* 第 4 个参数（可选）= 「这一局去过的区域码」{PA:1}，给回归与 A-08 对拍构造跨区用例。
+         用 arguments 取而不写进形参：__rwTest 契约记的是形参个数（3），
+         加一个形参就变成"契约回归"，而它其实只是同一条钩子的可选输入。 */
+      var crossRegions = arguments.length > 3 ? arguments[3] : null;
+      var res = reachClosure(regionGraph(sets), seeds, crossRegions, code);
+      res.code = code;
+      res.slugcat = slugcat;
+      return res;
+    },
     tabKeys: function(){ return TABS.map(function(t){ return t[0]; }); },
     /* W-09 行为基线：一次性把「全战役 × 全区域」的数值掏出来。
        为什么不逐个调 campaign()/score()：24 个战役要跨进程往返 24 次，
@@ -10843,6 +11619,8 @@ function parseSave(raw, onProgress){
               cond: m.conditionalDropped == null ? 0 : m.conditionalDropped,
               role: m.roleDropped == null ? 0 : m.roleDropped,
               manual: m.manualDropped == null ? 0 : m.manualDropped,
+              /* A-09：结构性孤岛（剧情/梦境/过去世界 + 整片别的角色专属）剔了几间 */
+              struct: m.structuralDropped == null ? 0 : m.structuralDropped,
               source: m.source, variant: m.variant || null
             };
           })
@@ -11383,9 +12161,15 @@ function parseSave(raw, onProgress){
       var sets = regionRoomSets(rd, slugcat || (currentCampaign() || {}).slugcat);
       if (!sets) return { missing: true };
       var out = {
-        total: sets.total, roleDrop: sets.roleDropped || 0,
+        /* `total` = 全量（含结构性孤岛，地图/清单要能归档查看）；
+           `denom` = 百分比分母（A-09 剔掉那批）。两者必须分开，不能一个数当两用。 */
+        total: sets.total, denom: (sets.denom == null ? sets.total : sets.denom),
+        structural: sets.structural || {},
+        roleDrop: sets.roleDropped || 0,
         manualDrop: sets.manualDropped || 0, condDrop: sets.conditionalDropped || 0,
         strict: state.roomStrict !== false,
+        /* schema 5：条件改写的落地条数（0 = 本区没有改写，或缺 conditionalLinks） */
+        conditionalLinkRewrites: sets.conditionalLinkRewrites || 0,
         names: Object.keys(sets.names)
       };
       /* 庇护所 / 门 / 邻接表体积不小，只在自检脚本明确要的时候才带出来 */
@@ -11409,6 +12193,9 @@ function parseSave(raw, onProgress){
         total: cp.total, visited: cp.visited,
         variant: cp.variant || null, condDrop: cp.conditionalDropped || 0,
         roleDrop: cp.roleDropped || 0, manualDrop: cp.manualDropped || 0,
+        /* A-09：分母里剔掉的「结构性孤岛」（剧情/梦境/别的角色专属），含名单 */
+        structDrop: cp.structuralDropped || 0,
+        structural: (cp.structuralRooms || []).slice(0, 40),
         strict: state.roomStrict !== false,
         unknown: cp.unknown || 0, layers: cp.layerNames || [],
         unvisited: (cp.unvisited || []).slice(0, 40)

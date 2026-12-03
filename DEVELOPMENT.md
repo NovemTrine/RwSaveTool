@@ -18,9 +18,9 @@
 |---|---|---|---|
 | `README.md` | 使用者 | 怎么下载、怎么用、有哪些功能 | 用户可见行为变了 |
 | `DEVELOPMENT.md`（本文） | 开发者 | 架构、机制、纪律、回归、发版 | 结构或流程变了 |
-| `BASELINE.md` | 重构者 | `__rwTest` 56 个钩子的语义契约 + 数字口径 | 钩子签名变了 |
+| `BASELINE.md` | 重构者 | `__rwTest` 57 个钩子的语义契约 + 数字口径 | 钩子签名变了 |
 
-`BASELINE.md` 不是「补充说明」，它是**重写前端时的照抄清单**：那 56 个钩子是 31 个回归脚本唯一的抓手，
+`BASELINE.md` 不是「补充说明」，它是**重写前端时的照抄清单**：那 57 个钩子是 37 个回归脚本唯一的抓手，
 签名一变全红。改钩子前先读它。
 
 ---
@@ -160,7 +160,7 @@ grep -c "^    def [a-z]" core/bridge.py     # 应等于上表合计 49
 渲染全部是**字符串拼接 + `innerHTML`**，状态集中在全局 `state`。没有组件边界 ——
 这正是「迁 Vue」等于重写、而不是迁移的原因。
 
-`window.__rwTest` 是测试面：56 个钩子，供 31 个回归脚本取数。**签名是契约**，见 `BASELINE.md`。
+`window.__rwTest` 是测试面：57 个钩子，供 37 个回归脚本取数。**签名是契约**，见 `BASELINE.md`。
 
 ### 2.5 数据模型
 
@@ -216,7 +216,51 @@ region_data/
 - **分母 = 点亮来源的房间并集**（同名房间只算一次）。熄灭某来源 = 它整层不参与计算。
 - **仅地图来源**（只有 `map_*.txt`、没有 `world_<reg>.txt`）缺庇护所 / 大门标记，默认不进分母；
   **带角色变体地图时例外** —— 变体图就是那一版房间的完整清单。
-- **口径两档**：严格 = `U − |条件房间 ∪ 角色专属 ∪ 手动排除|`；宽松 = `U − |条件房间|`。
+- **第四类筛选 `hide`**（P2）：前端把「这一档不画的房间」送进 `regmap_svg` 的 `opts.hide`，
+  后端在 `_filter_rooms()` **最后**剔（门不剔），然后才布局 —— 所以连线、画布、摆位都按可见集算。
+  缓存键只留 `sha1(sorted(hide))[:12]`；`_REGMA_RENDER_V` 18。**它不碰清单与分母**
+  （`sets.denom` 在前端另算），所以切开关完成度一位小数都不会动。
+- **口径两档**：严格 = `U − |条件房间 ∪ 角色专属 ∪ 手工排除 ∪ 结构性孤岛|`；
+  宽松 = `U − |条件房间| − |剧情类孤岛|`。
+- **结构性孤岛**（A-09）：一个连通分量里的非门房间**全部**是「在当前角色下不该存在」的
+  （剧情 / 梦境 / 过去世界 → `story`；名字带别的角色后缀 → `role`）。
+  判据**只看数据与角色，不看这一档玩到哪** —— 切存档不会改房间集、布局不会重排。
+- **归档，不是删除**：这两类**留在 `sets.names` 里**（`Room.structural`），不进程「正常房间」那一栏，
+  只是不进分母。`sets.total` = 全量，`sets.denom` = 分母（`total − structural`），
+  两个字段不能混用。区域地图把它们分两栏：`story` 进「不可达」（默认不画，按钮放出）、
+  `role` + 声明专属进「其他房间」（默认不画，设置勾选 + 按钮才放出）。
+  **P2 起「不画」= 不进布局**：后端 `_filter_rooms()` 按可见集剔掉，SVG 里根本没有这个 `<g>`，
+  所以既没有 `struct-*` class，也没有 `.struct-hide` / `.unreach-hide` 这类 `display:none` 规则
+  —— 别再加回来（那是 P2 之前「先全画再藏」的老机制，留着就是第二套入口）。
+  前端 `structuralIslands()` 与后端 `_structural_islands()` 必须同口径，
+  `build/check_denom.py` 会逐房号对拍两边的名单。
+- **条件改写（schema 5，2026-12-03）**：`CONDITIONAL LINKS` 的四列行
+  （`Artificer,Spear : GW_S01 : GW_A06 : GW_PIPE04`）= "在这两个角色下，S01 通往 A06 的
+  那个出口改接 PIPE04"。存 `layers[].conditionalLinks`：`{actors, room, exit(0 基), to}`，
+  `to == "DISCONNECTED"` 表示断开；按房号写的行没有 `exit`，用 `old` 现查槽位。
+  应用位置只有一个原则——**可见集定完之后**：前端 `applyConditionalLinks()` 改 `sets.nbr`
+  （必须在 `structuralIslands()` 之前，它读的就是 nbr）；后端 `_rewire_exits()` 改
+  `room.exits[i].to`（门坐标不动，`layout._collect_edges()` 直接读到），并把改接后的邻接
+  传给 `_structural_islands(adj=…)`。**不要**用 `neighbors` 反推槽位（已排序去重）。
+  GW 的 13 条边修好后 Spear 可达 47→73、Artificer 22→60；门没跟着进集合会出现
+  "地图多一座门"，所以 `applyConditionalLinks` 允许把**被改写点名的门**补进清单。
+  `build/add_conditional_links.py` 给已有数据补这一栏（幂等，`--codes GW` 只补一个区），
+  `build/check_gw_conditional.py` 守结果。
+- **连接图只有一个出口**（P1，2026-12-03）：`regionGraph(sets)` 返回 `{names, idx, nodes, edges, adj, stats}`，
+  **不过滤结构性孤岛**（图回答"有哪些房间、怎么连"，藏不藏是显示层的事）。
+  拓扑图 `gxBuildData()` 与可达性闭包 `reachClosure()` 都吃这一份，闭包只做「种子 + BFS」。
+  以前两处各建一套图（visited 语义、structural 过滤位置、跨区种子三处都不同），
+  曾出现"拓扑图连得上、地图说走不到"。**别再在别处 `sets.nbr` 里现搭邻接**。
+- **同名房间的邻接按字段非空覆盖**，三层规矩：
+  1. 所有层按 `layer.order` 升序；`order` 相同（模组全是 100）**保持 `layers` 数组原序**——
+     那是来源 id 的 ASCII 序，是唯一可复现的仲裁依据。
+  2. 同一房间多层出现 → 高层**非空字段**盖低层；空 / 缺省视为「没改」，不是「清空」。
+  3. 同一字段被多层给出 → 取最后一个（数组序），需要时记 `field_conflict` 诊断。
+
+  **不能用并集**（被模组删掉的边会永远留着）；**也不能整条替换**——模组只写它动过的行，
+  没写 `EXITS` 等于「没改出口」，整条替换会把它们打成孤岛（实测 825 间，边 9,763→8,889，孤岛 143→790）。
+  前端 `regionRoomSets()` / `variantRoomSets()` 与后端 `_merge_layers()` 必须同口径，
+  改一处就要改另一处（`build/report_edge_diff.py` 可以量出两边的差集）。
 
 ### 3.2 等价层折叠（`folded` / `userSet` / `dupOf`）
 
@@ -461,7 +505,7 @@ paths.save_config({"ui": {"exportDir": "D:/x"}})   # 只改这一个键，其它
 
 ### 4.5 不要碰的三件事
 
-1. **`__rwTest` 的签名**（56 个钩子，31 个脚本依赖）；
+1. **`__rwTest` 的签名**（57 个钩子，37 个脚本依赖）；
 2. **缩放只改 `viewBox`**；
 3. **`CACHE_VER` 忘了加** —— 改了像素相关逻辑就必须 `+1`。
 
@@ -477,7 +521,7 @@ paths.save_config({"ui": {"exportDir": "D:/x"}})   # 只改这一个键，其它
 
 ---
 
-## 5. 回归清单（31 个脚本）
+## 5. 回归清单（37 个脚本）
 
 全部在 `build/`，都是「开真实 WebView2 或纯命令行 → 打印 `✅ / ❌` → 末行 OK / FAIL」。
 **没有 CI**，全靠手动跑，所以每次改完至少跑自己那块 + `check_map`。
@@ -502,6 +546,11 @@ paths.save_config({"ui": {"exportDir": "D:/x"}})   # 只改这一个键，其它
 | `check_graph.py` | 房间关系图（力导向 / 播放 / 拖拽 / 缩放） | ✅ |
 | `check_gate_map.py` | 全库扫一遍：每区在「白猫 + 默认筛选」下大门能否贴上；**门账恒等式**（声明 = 图中 + 无连线 + 缺 txt）+ 缺口分类写 `build/_shots/gate_gaps.json`（`--list` 逐条打印，约 3 分钟） | ❌ |
 | `check_reach.py` | 角色可达：房间级排除与完成度口径 | ❌ |
+| `check_gw_conditional.py` | schema 5 条件改写：GW 三战役下 13 条改写边真的连上、官方房号无悬空、无孤立房（门另算）、主块 ≥ 60、改写只对 Artificer/Spear 生效（**改条件改写的解析/应用必跑**） | ✅（hidden） |
+| `check_reach_closure.py` | A-03 已探索闭包：守恒 / 空种子 / 全量种子 / 单调性 / 纯函数 / 邻接全缺 / **跨区进入补种子**（**改闭包或邻接必跑**） | ✅（hidden） |
+| `check_map_unreach.py` | A-07 不可达显示（P2 口径）：默认**不进布局**（逐个房号都不在 SVG 里）/ 点开重排后排回图上（尺寸 >0、opacity 1）/ 关回去再拿掉 + **「图上 N 间」正好差这些** + 完成度 pct 不动 + 定位自动开开关 + 空栏不出现（**改 `hide` 筛选、`openMap` 装配或 `markDim` 必跑**） | ✅（hidden） |
+| `check_denom.py` | A-09 分母口径：结构性孤岛不进分母（GW 84 / PV 35 / SE 72），但**房间本身还在**（GW 89 间全量、5 间带 `structural`）+ 走过的房间一间不被吞 + **前后端房号逐一对拍** + `pct == visited/total` + 宽松不标角色类 + 剧情正则前后端逐字一致（**改分母或改角色规则必跑**） | ✅（hidden） |
+| `check_archive_ui.py` | A-09 归档 + P2 重排：归档房默认**不在 SVG 里**、开勾选后**节点数正好多 5**且连线变多、收回又消失 + 「只勾设置不放」/「只开按钮也不放」 + 表头百分比不随勾选变 + 标签顺序 5 项 + 「其他房间」栏只列别的角色的房 + GW 的 `世界线不存在` 分组 + **来回切完成度 pct 不动**（**改侧栏标签、归档开关或 markDim 计数必跑**） | ✅（hidden） |
 
 ### 5.3 区域地图引擎（`regmap`）
 
@@ -586,7 +635,7 @@ python build/baseline.py --only maps # 只跑一节
 | 节 | 记什么 | 怎么判 |
 |---|---|---|
 | 数值 | 24 个战役 × 232 个区域条目，严格 + 宽松各一份，含 `food/survives/deaths/quits/minutes/killScore` 等中间量 | 逐字段比，浮点留 1e-6 |
-| 契约 | `__rwTest` 56 个钩子的存在性 / 类型 / 形参个数 | 完全对齐（文档见 `BASELINE.md`） |
+| 契约 | `__rwTest` 57 个钩子的存在性 / 类型 / 形参个数 | 完全对齐（文档见 `BASELINE.md`） |
 | 指纹 | 16 个固定区域的房间 / 门 / 门框 / 连线 / 子区域标注 | 五个数全等 |
 | 口径 | 抽样区域在两档口径下的房间集合 | 四条与 `U` 无关的恒等式 |
 
@@ -721,12 +770,12 @@ print('文件',len(fs),'代码',len(codes),'层',L,'去重房间',len(rooms))"
 
 | 常量 | 值 | 位置 |
 |---|---|---|
-| 区域数据 schema | `4` | `core/region_store.py:44` |
+| 区域数据 schema | `5` | `core/region_store.py:44` |
 | 来源注册表 schema | `1` | `core/sources.py:24` |
 | 实机图缓存版本 | `4` | `core/room_cache.py:38` |
 | 配置版本 | `2` | `paths.DEFAULT_CONFIG` |
 | 标签页 | 4（概览 / 区域 / 统计 / 其他） | `ui/rw_gui.html:3724` |
 | `__rwTest` 钩子 | 56 | `ui/rw_gui.html` 尾部 |
-| 回归脚本 | 31 | `build/check*.py` |
+| 回归脚本 | 38 | `build/check*.py` |
 | 内置区域对照 | 100 条 | `data/region_map.json` |
 | 剧情分值表 | 95 种（wiki 59 / community 27 / unknown 9） | `data/creature_score.json` |

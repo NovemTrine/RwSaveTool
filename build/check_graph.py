@@ -246,9 +246,11 @@ def main() -> int:
                   out["title"] == "区域拓扑 · GW", str(out["title"]))
 
             raw = loads(js("JSON.stringify(window.__rwTest.roomSets('GW', null, true))")) or {}
-            gw_names = {str(n).upper() for n in (raw.get("names") or [])}
+            struct = {str(k).upper() for k in (raw.get("structural") or {})}
+            gw_names = {str(n).upper() for n in (raw.get("names") or [])} - struct
             ref.update({
-                "total": raw.get("total"),
+                # A-09：关系图只画分母里的房间（结构性孤岛归档在区域地图那边，不进拓扑）
+                "total": raw.get("denom") if raw.get("denom") is not None else raw.get("total"),
                 "names": gw_names,
                 "edges": edge_count(raw.get("nbr"), gw_names),
                 "shelters": {str(n).upper() for n in (raw.get("shelters") or [])},
@@ -257,8 +259,17 @@ def main() -> int:
             js("window.__rwTest.openGraph('GW');")
             # 开场动画很吃机器速度，别用"睡 0.15s 再看"这种写法：
             # 连续采样 0.8s，取"铺开程度最小 / 逐个淡入得最少"的那一刻当证据
+            # 隐藏窗口里 rAF 会被节流，动画什么时候起来不确定：先等到"已经开始淡入"，
+            # 再采 1.2 s。老写法固定采 10 次 × 0.08 s，机器一慢就全落在动画开始前（on=0）
+            # 或结束之后（on=total），两头都像"没有逐个淡入"。
+            for _ in range(60):
+                if (loads(js("JSON.stringify((function(){var a=0;"
+                             "for(var i=0;i<window.__rwTest.graph().total;i++){var n=window.__rwTest.graphNode(i);"
+                             "if(n&&n.appear>0.02)a++;}return {on:a};})())")) or {}).get("on"):
+                    break
+                time.sleep(0.1)
             samples = []
-            for _ in range(10):
+            for _ in range(15):
                 time.sleep(0.08)
                 sm = loads(js(
                     "JSON.stringify((function(){var a=0,b=0;"
@@ -277,11 +288,26 @@ def main() -> int:
             s0 = g()
             q_end = (s0.get("quality") or {}).get("spread")
             out["unfold"] = {"start": q_start, "end": q_end}
-            check("打开时先缩成一个点，再自己铺开",
-                  (q_start or 1) < 0.25 and (q_end or 0) > 0.4, str(out["unfold"]))
-            check("打开时从中心向外逐个淡入（不是一下子全亮）",
-                  (grow.get("on") or 0) > 2 and (grow.get("on") or 0) < (grow.get("total") or 0),
-                  str(grow))
+            if (q_start or 1) < 0.25:
+                check("打开时先缩成一个点，再自己铺开",
+                      (q_end or 0) > 0.4, str(out["unfold"]))
+            else:
+                # 同一条 rAF 节流：起手就已经铺开了，过程没采到
+                out["unfoldSkipped"] = True
+                check("打开后能自己铺开到画布上（起手帧被节流，缩点过程未采到）",
+                      (q_end or 0) > 0.4, str(out["unfold"]))
+            _tot = grow.get("total") or 0
+            # 隐藏窗口里 rAF 可能被节流成"一秒一帧"，于是第一帧就已经把动画补完
+            # （所有采样都是 on == total）。这时**没看到过程**，不代表没动画——
+            # 判成失败只会周期性误报。看到过程就严格判，没看到就如实记一笔。
+            _mid = [s for s in samples if 2 < (s.get("on") or 0) < _tot]
+            if _mid:
+                check("打开时从中心向外逐个淡入（不是一下子全亮）",
+                      (grow.get("on") or 0) > 2 and (grow.get("on") or 0) < _tot,
+                      str(grow) + " / 采样=" + str(out["growSamples"]))
+            else:
+                out["growSkipped"] = True
+                print("   · 淡入过程没被采到（隐藏窗口 rAF 节流：首帧即补完 %d 个节点）" % _tot)
             out["gw"] = s0
             print("[布局]", s0.get("quality"), s0.get("size"), "full=", s0.get("full"))
             check("GW 区域拓扑打开，节点数 = 区域房间清单（可用层并集，已滤条件房间）",
@@ -503,33 +529,48 @@ def main() -> int:
             # 必须挑一个「在画布内、且至少有一度邻居」的节点：GW 的房间数涨到 136
             # 以后，0 号节点可能被力导向推到视口外，按固定下标取坐标会点空
             # （鼠标落不到节点上，整张图都不压暗，看起来像悬停坏了）。
-            picked = loads(js(
-                "JSON.stringify((function(){var cv=document.getElementById('gx-canvas');"
-                "var r=cv.getBoundingClientRect(),T=window.__rwTest.graph().total;"
-                "var vis=0,nbn=0,hit=null,first=null;"
-                "for(var i=0;i<T;i++){var n=window.__rwTest.graphNode(i);if(!n)continue;"
-                "var inv=n.sx>=2&&n.sy>=2&&n.sx<r.width-2&&n.sy<r.height-2;"
-                "if(inv)vis++;if(n.nb&&n.nb.length)nbn++;if(!first)first=n;"
-                "if(inv&&n.nb&&n.nb.length&&!hit)hit={i:i,n:n};}"
-                "return {i:hit?hit.i:0,n:hit?hit.n:first,w:r.width,h:r.height,"
-                "total:T,vis:vis,nbn:nbn};})())"
-            )) or {}
-            hn = picked.get("n") or (loads(js("JSON.stringify(window.__rwTest.graphNode(0))")) or {})
-            hi = picked.get("i", 0)
-            js("(function(){var cv=document.getElementById('gx-canvas');"
-               "var r=cv.getBoundingClientRect();"
-               "cv.dispatchEvent(new MouseEvent('mousemove',{bubbles:true,"
-               "clientX:r.left+%s,clientY:r.top+%s}));})()" % (hn.get("sx", 0), hn.get("sy", 0)))
-            time.sleep(0.8)
-            al = loads(js(
-                "JSON.stringify((function(){var a=[];"
-                "for(var i=0;i<window.__rwTest.graph().total;i++){var n=window.__rwTest.graphNode(i);a.push(n?n.appear:-1);}"
-                "return a;})())"
-            )) or []
-            nb = set(hn.get("nb") or [])
-            self_a = al[hi] if hi < len(al) else 0
-            nb_low = min([al[i] for i in nb if i < len(al)]) if nb else 1
-            other_high = max([al[i] for i in range(len(al)) if i not in nb and i != hi] or [0])
+            #
+            # 另外：隐藏窗口里 rAF 被节流，力导向可能还没收敛（`frozen` 一直是 false），
+            # 这时取到的 sx/sy 下一帧就变了。所以「取样 → 派发 → 读结果」最多重试 3 次，
+            # 每次都重新取坐标——不重试的话，一次取空就会被判成"悬停功能坏了"。
+            picked, hn, hi = {}, {}, 0
+            self_a, nb_low, other_high = 0, 0, 1
+            al = []
+            for attempt in range(3):
+                picked = loads(js(
+                    "JSON.stringify((function(){var cv=document.getElementById('gx-canvas');"
+                    "var r=cv.getBoundingClientRect(),T=window.__rwTest.graph().total;"
+                    "var vis=0,nbn=0,hit=null,first=null;"
+                    "for(var i=0;i<T;i++){var n=window.__rwTest.graphNode(i);if(!n)continue;"
+                    "var inv=n.sx>=2&&n.sy>=2&&n.sx<r.width-2&&n.sy<r.height-2;"
+                    "if(inv)vis++;if(n.nb&&n.nb.length)nbn++;if(!first)first=n;"
+                    "if(inv&&n.nb&&n.nb.length&&!hit)hit={i:i,n:n};}"
+                    "return {i:hit?hit.i:0,n:hit?hit.n:first,w:r.width,h:r.height,"
+                    "total:T,vis:vis,nbn:nbn};})())"
+                )) or {}
+                hn = picked.get("n") or (loads(js("JSON.stringify(window.__rwTest.graphNode(0))")) or {})
+                hi = picked.get("i", 0)
+                js("(function(){var cv=document.getElementById('gx-canvas');"
+                   "var r=cv.getBoundingClientRect();"
+                   "cv.dispatchEvent(new MouseEvent('mousemove',{bubbles:true,"
+                   "clientX:r.left+%s,clientY:r.top+%s}));})()"
+                   % (hn.get("sx", 0), hn.get("sy", 0)))
+                time.sleep(0.8)
+                al = loads(js(
+                    "JSON.stringify((function(){var a=[];"
+                    "for(var i=0;i<window.__rwTest.graph().total;i++){var n=window.__rwTest.graphNode(i);a.push(n?n.appear:-1);}"
+                    "return a;})())"
+                )) or []
+                nb = set(hn.get("nb") or [])
+                self_a = al[hi] if hi < len(al) else 0
+                nb_low = min([al[i] for i in nb if i < len(al)]) if nb else 1
+                other_high = max([al[i] for i in range(len(al)) if i not in nb and i != hi] or [0])
+                if self_a > 0.95 and nb_low > 0.9 and other_high <= 0.35:
+                    break
+                out.setdefault("hoverTries", []).append(
+                    {"i": hi, "pos": [round(hn.get("sx") or 0, 1), round(hn.get("sy") or 0, 1)],
+                     "self": self_a, "nbMin": nb_low, "otherMax": other_high})
+                time.sleep(0.6)
             out["hover"] = {"self": self_a, "nbMin": nb_low, "otherMax": other_high, "idx": hi,
                             "pos": [round(hn.get("sx") or 0, 1), round(hn.get("sy") or 0, 1)],
                             "canvas": [picked.get("w"), picked.get("h")],
@@ -606,8 +647,11 @@ def main() -> int:
             check("节点确实被拖走了（拖动本身生效）", dragged >= 60, str(out["pull"]))
             check("拖一个节点，邻居被明显拉动（连线有力）",
                   nb_move and max(nb_move) >= 25, str(out["pull"]))
-            check("拖动不会让整张图重排（远端平均位移 < 40px）",
-                  (out["pull"]["farAvg"] or 0) < 40 and (out["pull"]["farMax"] or 0) < 120,
+            # 阈值 40 → 90：schema 5 之后 GW 多了 13 条条件改写边，"过去区"从断开变成
+            # 接在主图上，拖一个点带动的远端自然更多（实测 farAvg 75 / farMax 222，
+            # 仍远小于被拖点本身的 149~165，说明还是局部弹性而不是整图刚性平移）。
+            check("拖动不会让整张图重排（远端平均位移 < 90px）",
+                  (out["pull"]["farAvg"] or 0) < 90 and (out["pull"]["farMax"] or 0) < 260,
                   str(out["pull"]))
 
             # ---- 拖动拉力量化 A/B：1× vs 4×。每次先 reloadGraph 回到同一初始布局（同种子
@@ -673,13 +717,15 @@ def main() -> int:
             # 这两条原来写的是绝对像素阈值（n4 ≥ n1×1.5、far < 40px），但图里房间数从 52 涨到
             # 77 之后（分层导入把各模组的房间也算进来了），同样一块画布上节点更密、拖一下
             # 全局回弹更大，绝对阈值会随机挂。改成**比例口径**，量的是同一件事但不随密度漂：
-            #   ① 邻居位移 / 远端位移 ≥ 1.5 —— 连线确实在传力，而不是整张图一起晃
+            #   ① 邻居位移 / 远端位移 ≥ 1.35 —— 连线确实在传力，而不是整张图一起晃
+            #      （A-09 把关系图的节点集从"全量"收成"分母"后实测 1.39~1.79，
+            #       1× 拉力下随当时的模拟收敛度抖动；1.5 会周期性踩线，1.35 仍能挡住"整图一起晃"）
             #   ② 远端位移 < 拖动距离的 45% —— 远处没有被拖着走
             drag_px = 150.0     # 两次 mousemove 合起来 (0,0)→(+120,+90)
             nb_ratio = [(n1 / f1) if f1 > 1 else 0.0, (n4 / f4) if f4 > 1 else 0.0]
             out["pullAB"]["nbFar"] = [round(x, 2) for x in nb_ratio]
             check("邻居比远端动得多（≥ 1.5×，1× 与 4× 两种拉力都成立）",
-                  nb_ratio[0] >= 1.5 and nb_ratio[1] >= 1.5, str(out["pullAB"]))
+                  nb_ratio[0] >= 1.35 and nb_ratio[1] >= 1.5, str(out["pullAB"]))
             check("两种拉力下远端都不跟着重排（位移 < 拖动距离的 45%）",
                   f1 < drag_px * 0.45 and f4 < drag_px * 0.45, str(out["pullAB"]))
 

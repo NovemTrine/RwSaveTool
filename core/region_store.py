@@ -39,9 +39,15 @@ OVERRIDES_FILE = "_overrides.json"
 #   3 = 在 2 之上加「保序出口表」rooms[].connections（含 DISCONNECTED 空位 None）
 #   4 = 在 3 之上加「出口编号」rooms[].exits（[{x,y,to}]）+ rooms[].exitNumbering
 #       （"ok" | "truncated"），并让 source 记录 modify 补丁目录（source.overridePaths）
-# 注意 3/4 都是**纯增字段**：旧文件没有 connections/exits 也能读，但**不要**用 neighbors
-# 反推顺序 —— neighbors 在写入时已排序、且去过重，反推会把错编号写进用户数据（P0/P0.5）。
-SCHEMA = 4
+#   5 = 在 4 之上加「条件改写」layers[].conditionalLinks（CONDITIONAL LINKS 的四列行）：
+#       [{actors:[角色], room:房号, exit:槽位下标|null, old:房号|null, to:房号|"DISCONNECTED"}]
+#       语义 = 在该角色下，`room` 的第 `exit` 号出口改接到 `to`；`exit` 是 **0 基**，
+#       与 rooms[].connections / rooms[].exits 同一槽位。空槽（connections[i] == null）
+#       表示"原来没连"，消费侧只加不删。`exit == null` 时用 `old` 现查槽位。
+# 注意 3/4/5 都是**纯增字段**：旧文件没有 connections/exits/conditionalLinks 也能读，
+# 但**不要**用 neighbors 反推顺序 —— neighbors 在写入时已排序、且去过重，反推会把错编号
+# 写进用户数据（P0/P0.5）；条件改写同理，必须按槽位而不是按邻居表落。
+SCHEMA = 5
 
 
 def _region_path(code: str) -> str:
@@ -189,6 +195,41 @@ def _normalize(data: dict) -> dict:
                 room.pop("connections", None)
                 continue
             room["connections"] = [(str(c).upper() if c else None) for c in conns]
+    # v5 的 layers[].conditionalLinks：类型规整（角色/房号大写、exit 转 int、去坏项）。
+    # 这里**只清理格式**，不判对错（引用不存在的房号交给消费侧忽略，导入器另记账）。
+    for layer in layers:
+        links = layer.get("conditionalLinks")
+        if not isinstance(links, list):
+            layer.pop("conditionalLinks", None)
+            continue
+        clean = []
+        for item in links:
+            if not isinstance(item, dict):
+                continue
+            actors = [str(a).strip().upper() for a in (item.get("actors") or [])
+                      if str(a).strip()]
+            room = str(item.get("room") or "").strip().upper()
+            to = str(item.get("to") or "").strip().upper()
+            if not actors or not room or not to:
+                continue
+            raw_exit = item.get("exit")
+            try:
+                exit_idx = int(raw_exit) if raw_exit is not None else None
+            except (TypeError, ValueError):
+                exit_idx = None
+            old = str(item.get("old") or "").strip().upper() or None
+            entry = {"actors": actors, "room": room, "to": to}
+            if exit_idx is not None:
+                entry["exit"] = exit_idx
+            elif old:
+                entry["old"] = old
+            else:
+                continue          # 既没有槽位也没有原目标，无从落地
+            clean.append(entry)
+        if clean:
+            layer["conditionalLinks"] = clean
+        else:
+            layer.pop("conditionalLinks", None)
     # 排序：official 在前，其余按 order / id
     data["layers"].sort(key=lambda l: (0 if l.get("kind") == "official" else 1,
                                        int(l.get("order") or 0), str(l.get("id") or "")))
@@ -443,6 +484,10 @@ def save_region(region: dict, force: bool = False) -> dict:
         "subregions": region.get("subregions") or [],
         "source": dict(region.get("source") or {}),
     }
+    # schema 5：条件改写（CONDITIONAL LINKS 四列行）。空列表不落盘，省得旧区多一串 []。
+    links = region.get("conditionalLinks")
+    if links:
+        new_layer["conditionalLinks"] = links
     new_layer["source"]["importedAt"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
 
     existing = _normalize(_read_json(_region_path(code)) or {"code": code})

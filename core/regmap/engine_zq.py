@@ -607,6 +607,8 @@ def build(rooms, opts=None):
             "isolated": not b.ends,
             "sub": r.sub,
             "gate": is_gate(r.name),      # 大门（V1.24）：渲染样式与房间不同
+            # A-09：'story' / 'role'，与 `layout.build()` 同口径（两条引擎都要带）
+            "structural": getattr(r, "structural", None),
         })
 
     edges = []
