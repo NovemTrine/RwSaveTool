@@ -36,7 +36,13 @@ def resource(*parts: str) -> str:
 
 
 def ui_path() -> str:
+    """v1.3.4 及之前的单文件界面（P6 前仍留作对照）。"""
     return resource("ui", "rw_gui.html")
+
+
+def ui_dist() -> str:
+    """界面构建产物目录（Vite 输出）。HTTP 加载层只服务这一个目录。"""
+    return resource("ui", "dist")
 
 
 def builtin_region_map_path() -> str:

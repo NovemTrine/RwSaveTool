@@ -43,6 +43,7 @@ import webview  # noqa: E402
 
 from core import paths  # noqa: E402
 from core.bridge import Api  # noqa: E402
+from core.uiload import open_ui  # noqa: E402
 
 TR_FILE = os.path.join(paths.data_dir(), "_translations.json")
 TEST_NAME = "测试译名勿留"
@@ -78,11 +79,9 @@ def region_count(raw: str) -> int:
 def main() -> int:
     snapshot = read_tr()
     api = Api()
-    with open(os.path.join(ROOT, "ui", "rw_gui.html"), encoding="utf-8") as fh:
-        html = fh.read()
 
-    window = webview.create_window("RwSaveTool 区域名检查", html=html, js_api=api,
-                                   width=1400, height=900, hidden=True)
+    window, _ui = open_ui("RwSaveTool 区域名检查", js_api=api,
+                          width=1400, height=900, hidden=True)
     api.attach(window)
     out: dict = {"errors": []}
 

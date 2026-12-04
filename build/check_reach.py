@@ -28,6 +28,7 @@ SHOTS = os.path.join(ROOT, "build", "_shots")
 os.makedirs(SHOTS, exist_ok=True)
 sys.path.insert(0, ROOT)
 from core.bridge import Api  # noqa: E402
+from core.uiload import open_ui  # noqa: E402
 
 TITLE = "RwSaveTool 可达检查"
 CFG = os.path.join(ROOT, "config.json")
@@ -109,11 +110,9 @@ def _loose_ok(strict: dict, loose: dict, role_drop: int = 0,
 
 def main() -> int:
     api = Api()
-    with open(os.path.join(ROOT, "ui", "rw_gui.html"), encoding="utf-8") as fh:
-        html = fh.read()
 
-    window = webview.create_window(TITLE, html=html, js_api=api,
-                                   width=1400, height=900, hidden=False)
+    window, _ui = open_ui(TITLE, js_api=api,
+                          width=1400, height=900, hidden=False)
     api.attach(window)
 
     out: dict = {"errors": []}

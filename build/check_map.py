@@ -32,6 +32,7 @@ sys.path.insert(0, ROOT)
 import webview  # noqa: E402
 
 from core.bridge import Api  # noqa: E402
+from core.uiload import open_ui  # noqa: E402
 
 TITLE = "RwSaveTool 地图检查"
 
@@ -104,10 +105,8 @@ def grab(path: str) -> bool:
 
 def main() -> int:
     api = Api()
-    with open(os.path.join(ROOT, "ui", "rw_gui.html"), encoding="utf-8") as fh:
-        html = fh.read()
 
-    window = webview.create_window(TITLE, html=html, js_api=api, width=1400, height=980, x=70, y=40)
+    window, _ui = open_ui(TITLE, js_api=api, width=1400, height=980, x=70, y=40)
     api.attach(window)
     out: dict = {"errors": []}
     checks: list[tuple[str, bool, str]] = []

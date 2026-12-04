@@ -28,6 +28,7 @@ if ROOT not in sys.path:
 
 from core import bridge                        # noqa: E402
 from core.regmap.svg import PALETTE            # noqa: E402
+from core.uiload import entry_path             # noqa: E402
 
 # 与 `ui/rw_gui.html` 的 `ROOM_PALETTE_DEFAULT.dark` 同步：工具里的默认配色取房间卡那套
 ROOM_DARK = {"air": "#535353", "solid": "#2f2f2f", "slope": "#2f2f2f", "climb": "#3c3c3c",
@@ -127,7 +128,10 @@ stage.addEventListener('dblclick', fit);
 
 def page(code: str, svg: str, rooms: int, links: int, sub: str, density: int,
          colors: dict | None = None) -> str:
-    html = open(os.path.join(ROOT, "ui", "rw_gui.html"), encoding="utf-8").read()
+    # P0：界面来源改由加载层决定（默认 ui/dist/index.html）。
+    # P3 起 Vite 会把 CSS 外链成 assets/app.css，届时这里要改成「读 index.html + 读 css 文件」
+    # 才能继续抽到样式；现在 dist 里是与旧版同字节的单文件，行为不变。
+    html = open(entry_path(), encoding="utf-8").read()
     css = "\n".join(re.findall(r"<style[^>]*>(.*?)</style>", html, re.S))
     m = re.search(r"<body([^>]*)>", html)
     battr = m.group(1) if m else ""

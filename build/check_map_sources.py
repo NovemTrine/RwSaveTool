@@ -34,6 +34,8 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+from core.uiload import open_ui  # noqa: E402
+
 FAILS: list[str] = []
 PASS = 0
 
@@ -160,10 +162,8 @@ def ui_part() -> None:
         shutil.copy2(reg_file, backup)
 
     api = Api()
-    with open(os.path.join(ROOT, "ui", "rw_gui.html"), encoding="utf-8") as fh:
-        html = fh.read()
-    window = webview.create_window("RwSaveTool 来源开关检查", html=html, js_api=api,
-                                   width=1500, height=940, hidden=True)
+    window, _ui = open_ui("RwSaveTool 来源开关检查", js_api=api,
+                          width=1500, height=940, hidden=True)
     api.attach(window)
     out: dict = {}
 

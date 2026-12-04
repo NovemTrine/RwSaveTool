@@ -31,15 +31,14 @@ sys.path.insert(0, ROOT)
 import webview  # noqa: E402
 
 from core.bridge import Api  # noqa: E402
+from core.uiload import open_ui  # noqa: E402
 
 
 def main() -> int:
     api = Api()
-    with open(os.path.join(ROOT, "ui", "rw_gui.html"), encoding="utf-8") as fh:
-        html = fh.read()
 
-    window = webview.create_window("RwSaveTool 分数检查", html=html, js_api=api,
-                                   width=1400, height=900, hidden=True)
+    window, _ui = open_ui("RwSaveTool 分数检查", js_api=api,
+                          width=1400, height=900, hidden=True)
     api.attach(window)
     out: dict = {}
 

@@ -1,0 +1,2022 @@
+[
+ {
+  "code": "55",
+  "zq": {
+   "quad": 93.6,
+   "ms": 577,
+   "thru": 2,
+   "cross": 1,
+   "bad": 2,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 93.4,
+   "ms": 510,
+   "thru": 0,
+   "cross": 1,
+   "bad": 2,
+   "ov": 0
+  }
+ },
+ {
+  "code": "AB",
+  "zq": {
+   "quad": 91.2,
+   "ms": 982,
+   "thru": 4,
+   "cross": 0,
+   "bad": 1,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 91.1,
+   "ms": 1260,
+   "thru": 4,
+   "cross": 0,
+   "bad": 1,
+   "ov": 0
+  }
+ },
+ {
+  "code": "BI",
+  "zq": {
+   "quad": 86.8,
+   "ms": 800,
+   "thru": 10,
+   "cross": 2,
+   "bad": 1,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 86.7,
+   "ms": 1121,
+   "thru": 7,
+   "cross": 2,
+   "bad": 1,
+   "ov": 0
+  }
+ },
+ {
+  "code": "BL",
+  "zq": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  },
+  "exp": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  }
+ },
+ {
+  "code": "BUFF",
+  "zq": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  },
+  "exp": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  }
+ },
+ {
+  "code": "CC",
+  "zq": {
+   "quad": 92.2,
+   "ms": 921,
+   "thru": 8,
+   "cross": 1,
+   "bad": 3,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 92.5,
+   "ms": 1070,
+   "thru": 4,
+   "cross": 1,
+   "bad": 3,
+   "ov": 0
+  }
+ },
+ {
+  "code": "CL",
+  "zq": {
+   "quad": 94.0,
+   "ms": 2678,
+   "thru": 25,
+   "cross": 5,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 93.9,
+   "ms": 3927,
+   "thru": 19,
+   "cross": 7,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "CS",
+  "zq": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  },
+  "exp": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  }
+ },
+ {
+  "code": "CW",
+  "zq": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  },
+  "exp": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  }
+ },
+ {
+  "code": "DC",
+  "zq": {
+   "quad": 93.0,
+   "ms": 514,
+   "thru": 10,
+   "cross": 1,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 93.2,
+   "ms": 687,
+   "thru": 8,
+   "cross": 2,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "DM",
+  "zq": {
+   "quad": 94.9,
+   "ms": 1993,
+   "thru": 11,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 94.8,
+   "ms": 2586,
+   "thru": 9,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "DMD",
+  "zq": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  },
+  "exp": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  }
+ },
+ {
+  "code": "DS",
+  "zq": {
+   "quad": 91.8,
+   "ms": 1131,
+   "thru": 17,
+   "cross": 2,
+   "bad": 2,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 92.2,
+   "ms": 1452,
+   "thru": 11,
+   "cross": 2,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "DSL",
+  "zq": {
+   "quad": 83.2,
+   "ms": 793,
+   "thru": 31,
+   "cross": 9,
+   "bad": 4,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 83.7,
+   "ms": 1057,
+   "thru": 27,
+   "cross": 4,
+   "bad": 4,
+   "ov": 0
+  }
+ },
+ {
+  "code": "ES",
+  "zq": {
+   "quad": 98.2,
+   "ms": 45,
+   "thru": 0,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 98.2,
+   "ms": 21,
+   "thru": 0,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "EU",
+  "zq": {
+   "quad": 95.5,
+   "ms": 1056,
+   "thru": 26,
+   "cross": 3,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 95.6,
+   "ms": 1479,
+   "thru": 23,
+   "cross": 5,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "FO",
+  "zq": {
+   "quad": 83.8,
+   "ms": 2369,
+   "thru": 11,
+   "cross": 2,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 84.4,
+   "ms": 3562,
+   "thru": 9,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "FR",
+  "zq": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  },
+  "exp": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  }
+ },
+ {
+  "code": "FS",
+  "zq": {
+   "quad": 92.7,
+   "ms": 2013,
+   "thru": 21,
+   "cross": 4,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 92.8,
+   "ms": 2921,
+   "thru": 19,
+   "cross": 5,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "FT",
+  "zq": {
+   "quad": 94.4,
+   "ms": 4071,
+   "thru": 24,
+   "cross": 0,
+   "bad": 2,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 94.3,
+   "ms": 6277,
+   "thru": 16,
+   "cross": 5,
+   "bad": 2,
+   "ov": 0
+  }
+ },
+ {
+  "code": "FW",
+  "zq": {
+   "err": "没有真值（map_fw.txt）"
+  },
+  "exp": {
+   "err": "没有真值（map_fw.txt）"
+  }
+ },
+ {
+  "code": "GH",
+  "zq": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  },
+  "exp": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  }
+ },
+ {
+  "code": "GR",
+  "zq": {
+   "err": "无可配对（1 间 / 0 边）"
+  },
+  "exp": {
+   "err": "无可配对（1 间 / 0 边）"
+  }
+ },
+ {
+  "code": "GS",
+  "zq": {
+   "quad": 92.3,
+   "ms": 1459,
+   "thru": 7,
+   "cross": 1,
+   "bad": 2,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 92.5,
+   "ms": 2112,
+   "thru": 7,
+   "cross": 2,
+   "bad": 2,
+   "ov": 0
+  }
+ },
+ {
+  "code": "GU",
+  "zq": {
+   "quad": 93.9,
+   "ms": 1082,
+   "thru": 5,
+   "cross": 0,
+   "bad": 2,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 93.9,
+   "ms": 1405,
+   "thru": 5,
+   "cross": 0,
+   "bad": 2,
+   "ov": 0
+  }
+ },
+ {
+  "code": "GW",
+  "zq": {
+   "quad": 86.3,
+   "ms": 3556,
+   "thru": 46,
+   "cross": 3,
+   "bad": 3,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 86.9,
+   "ms": 5041,
+   "thru": 23,
+   "cross": 10,
+   "bad": 1,
+   "ov": 0
+  }
+ },
+ {
+  "code": "HC",
+  "zq": {
+   "quad": 95.0,
+   "ms": 901,
+   "thru": 4,
+   "cross": 0,
+   "bad": 2,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 95.2,
+   "ms": 1075,
+   "thru": 1,
+   "cross": 0,
+   "bad": 2,
+   "ov": 0
+  }
+ },
+ {
+  "code": "HG",
+  "zq": {
+   "quad": 97.1,
+   "ms": 183,
+   "thru": 0,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 97.1,
+   "ms": 141,
+   "thru": 0,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "HH",
+  "zq": {
+   "quad": 83.6,
+   "ms": 1278,
+   "thru": 35,
+   "cross": 4,
+   "bad": 1,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 83.3,
+   "ms": 1676,
+   "thru": 32,
+   "cross": 6,
+   "bad": 1,
+   "ov": 0
+  }
+ },
+ {
+  "code": "HI",
+  "zq": {
+   "quad": 84.2,
+   "ms": 1432,
+   "thru": 41,
+   "cross": 5,
+   "bad": 1,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 84.2,
+   "ms": 1957,
+   "thru": 34,
+   "cross": 7,
+   "bad": 1,
+   "ov": 0
+  }
+ },
+ {
+  "code": "HR",
+  "zq": {
+   "quad": 91.4,
+   "ms": 1339,
+   "thru": 5,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 91.4,
+   "ms": 1692,
+   "thru": 3,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "IN",
+  "zq": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  },
+  "exp": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  }
+ },
+ {
+  "code": "IS",
+  "zq": {
+   "quad": 55.3,
+   "ms": 705,
+   "thru": 32,
+   "cross": 13,
+   "bad": 7,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 54.9,
+   "ms": 940,
+   "thru": 26,
+   "cross": 12,
+   "bad": 6,
+   "ov": 0
+  }
+ },
+ {
+  "code": "KF",
+  "zq": {
+   "quad": 94.9,
+   "ms": 1331,
+   "thru": 8,
+   "cross": 0,
+   "bad": 4,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 94.3,
+   "ms": 1670,
+   "thru": 5,
+   "cross": 2,
+   "bad": 3,
+   "ov": 0
+  }
+ },
+ {
+  "code": "LB",
+  "zq": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  },
+  "exp": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  }
+ },
+ {
+  "code": "LC",
+  "zq": {
+   "quad": 93.7,
+   "ms": 1680,
+   "thru": 8,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 93.7,
+   "ms": 2244,
+   "thru": 7,
+   "cross": 1,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "LF",
+  "zq": {
+   "quad": 92.9,
+   "ms": 1483,
+   "thru": 21,
+   "cross": 5,
+   "bad": 1,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 92.6,
+   "ms": 1796,
+   "thru": 19,
+   "cross": 5,
+   "bad": 1,
+   "ov": 0
+  }
+ },
+ {
+  "code": "LH",
+  "zq": {
+   "quad": 95.3,
+   "ms": 85,
+   "thru": 0,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 95.3,
+   "ms": 56,
+   "thru": 0,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "LM",
+  "zq": {
+   "quad": 90.6,
+   "ms": 2156,
+   "thru": 41,
+   "cross": 8,
+   "bad": 7,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 90.9,
+   "ms": 2916,
+   "thru": 32,
+   "cross": 9,
+   "bad": 7,
+   "ov": 0
+  }
+ },
+ {
+  "code": "LW",
+  "zq": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  },
+  "exp": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  }
+ },
+ {
+  "code": "MD",
+  "zq": {
+   "quad": 82.8,
+   "ms": 583,
+   "thru": 7,
+   "cross": 1,
+   "bad": 3,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 82.7,
+   "ms": 815,
+   "thru": 7,
+   "cross": 1,
+   "bad": 3,
+   "ov": 0
+  }
+ },
+ {
+  "code": "MF",
+  "zq": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  },
+  "exp": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  }
+ },
+ {
+  "code": "ML",
+  "zq": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  },
+  "exp": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  }
+ },
+ {
+  "code": "MS",
+  "zq": {
+   "quad": 88.9,
+   "ms": 3693,
+   "thru": 34,
+   "cross": 11,
+   "bad": 6,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 89.4,
+   "ms": 5469,
+   "thru": 25,
+   "cross": 12,
+   "bad": 6,
+   "ov": 0
+  }
+ },
+ {
+  "code": "MW",
+  "zq": {
+   "quad": 96.2,
+   "ms": 591,
+   "thru": 0,
+   "cross": 0,
+   "bad": 1,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 96.2,
+   "ms": 521,
+   "thru": 0,
+   "cross": 0,
+   "bad": 1,
+   "ov": 0
+  }
+ },
+ {
+  "code": "NF",
+  "zq": {
+   "quad": 77.0,
+   "ms": 149,
+   "thru": 4,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 75.9,
+   "ms": 137,
+   "thru": 3,
+   "cross": 2,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "NLA",
+  "zq": {
+   "err": "没有真值（map_nla.txt）"
+  },
+  "exp": {
+   "err": "没有真值（map_nla.txt）"
+  }
+ },
+ {
+  "code": "NP",
+  "zq": {
+   "quad": 95.9,
+   "ms": 839,
+   "thru": 2,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 95.9,
+   "ms": 1084,
+   "thru": 1,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "O7",
+  "zq": {
+   "quad": 94.0,
+   "ms": 1582,
+   "thru": 5,
+   "cross": 0,
+   "bad": 1,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 94.1,
+   "ms": 2236,
+   "thru": 3,
+   "cross": 1,
+   "bad": 1,
+   "ov": 0
+  }
+ },
+ {
+  "code": "OE",
+  "zq": {
+   "quad": 96.7,
+   "ms": 1960,
+   "thru": 15,
+   "cross": 2,
+   "bad": 2,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 96.7,
+   "ms": 2697,
+   "thru": 12,
+   "cross": 1,
+   "bad": 2,
+   "ov": 0
+  }
+ },
+ {
+  "code": "OL",
+  "zq": {
+   "quad": 94.8,
+   "ms": 1488,
+   "thru": 2,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 94.8,
+   "ms": 2033,
+   "thru": 2,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "OZ",
+  "zq": {
+   "quad": 95.7,
+   "ms": 1999,
+   "thru": 21,
+   "cross": 2,
+   "bad": 4,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 95.8,
+   "ms": 2737,
+   "thru": 14,
+   "cross": 4,
+   "bad": 3,
+   "ov": 0
+  }
+ },
+ {
+  "code": "PA",
+  "zq": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  },
+  "exp": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  }
+ },
+ {
+  "code": "PV",
+  "zq": {
+   "quad": 84.3,
+   "ms": 287,
+   "thru": 2,
+   "cross": 0,
+   "bad": 1,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 84.4,
+   "ms": 409,
+   "thru": 1,
+   "cross": 0,
+   "bad": 1,
+   "ov": 0
+  }
+ },
+ {
+  "code": "RF",
+  "zq": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  },
+  "exp": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  }
+ },
+ {
+  "code": "RG",
+  "zq": {
+   "quad": 92.7,
+   "ms": 2155,
+   "thru": 6,
+   "cross": 1,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 92.7,
+   "ms": 3206,
+   "thru": 5,
+   "cross": 1,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "RGN",
+  "zq": {
+   "quad": 91.8,
+   "ms": 452,
+   "thru": 17,
+   "cross": 1,
+   "bad": 1,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 91.7,
+   "ms": 602,
+   "thru": 15,
+   "cross": 1,
+   "bad": 1,
+   "ov": 0
+  }
+ },
+ {
+  "code": "RM",
+  "zq": {
+   "quad": 91.4,
+   "ms": 2031,
+   "thru": 28,
+   "cross": 4,
+   "bad": 2,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 91.7,
+   "ms": 2841,
+   "thru": 23,
+   "cross": 3,
+   "bad": 1,
+   "ov": 0
+  }
+ },
+ {
+  "code": "RW2",
+  "zq": {
+   "quad": 46.1,
+   "ms": 5196,
+   "thru": 218,
+   "cross": 96,
+   "bad": 28,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 46.1,
+   "ms": 8619,
+   "thru": 195,
+   "cross": 89,
+   "bad": 26,
+   "ov": 0
+  }
+ },
+ {
+  "code": "SB",
+  "zq": {
+   "quad": 92.4,
+   "ms": 3087,
+   "thru": 43,
+   "cross": 9,
+   "bad": 5,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 92.3,
+   "ms": 4127,
+   "thru": 34,
+   "cross": 10,
+   "bad": 3,
+   "ov": 0
+  }
+ },
+ {
+  "code": "SC",
+  "zq": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  },
+  "exp": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  }
+ },
+ {
+  "code": "SD",
+  "zq": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  },
+  "exp": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  }
+ },
+ {
+  "code": "SE",
+  "zq": {
+   "quad": 79.0,
+   "ms": 1113,
+   "thru": 15,
+   "cross": 1,
+   "bad": 2,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 81.5,
+   "ms": 1506,
+   "thru": 8,
+   "cross": 1,
+   "bad": 1,
+   "ov": 0
+  }
+ },
+ {
+  "code": "SEC",
+  "zq": {
+   "quad": 96.2,
+   "ms": 2427,
+   "thru": 6,
+   "cross": 0,
+   "bad": 2,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 96.3,
+   "ms": 3089,
+   "thru": 3,
+   "cross": 0,
+   "bad": 2,
+   "ov": 0
+  }
+ },
+ {
+  "code": "SH",
+  "zq": {
+   "quad": 89.8,
+   "ms": 2262,
+   "thru": 36,
+   "cross": 8,
+   "bad": 3,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 89.8,
+   "ms": 3096,
+   "thru": 32,
+   "cross": 11,
+   "bad": 3,
+   "ov": 0
+  }
+ },
+ {
+  "code": "SI",
+  "zq": {
+   "quad": 63.6,
+   "ms": 1566,
+   "thru": 71,
+   "cross": 41,
+   "bad": 5,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 66.3,
+   "ms": 2013,
+   "thru": 48,
+   "cross": 30,
+   "bad": 5,
+   "ov": 0
+  }
+ },
+ {
+  "code": "SK",
+  "zq": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  },
+  "exp": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  }
+ },
+ {
+  "code": "SL",
+  "zq": {
+   "quad": 88.3,
+   "ms": 2667,
+   "thru": 57,
+   "cross": 17,
+   "bad": 4,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 88.3,
+   "ms": 3637,
+   "thru": 49,
+   "cross": 16,
+   "bad": 4,
+   "ov": 0
+  }
+ },
+ {
+  "code": "SS",
+  "zq": {
+   "quad": 94.7,
+   "ms": 1783,
+   "thru": 8,
+   "cross": 0,
+   "bad": 2,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 94.8,
+   "ms": 2155,
+   "thru": 9,
+   "cross": 0,
+   "bad": 2,
+   "ov": 0
+  }
+ },
+ {
+  "code": "SU",
+  "zq": {
+   "quad": 93.6,
+   "ms": 1420,
+   "thru": 14,
+   "cross": 1,
+   "bad": 1,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 91.5,
+   "ms": 1795,
+   "thru": 5,
+   "cross": 0,
+   "bad": 1,
+   "ov": 0
+  }
+ },
+ {
+  "code": "T1",
+  "zq": {
+   "quad": 92.9,
+   "ms": 19,
+   "thru": 0,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 92.9,
+   "ms": 9,
+   "thru": 0,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "TL",
+  "zq": {
+   "quad": 48.7,
+   "ms": 2930,
+   "thru": 99,
+   "cross": 76,
+   "bad": 24,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 48.8,
+   "ms": 4105,
+   "thru": 78,
+   "cross": 77,
+   "bad": 24,
+   "ov": 0
+  }
+ },
+ {
+  "code": "TM",
+  "zq": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  },
+  "exp": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  }
+ },
+ {
+  "code": "TR",
+  "zq": {
+   "quad": 94.3,
+   "ms": 2235,
+   "thru": 13,
+   "cross": 2,
+   "bad": 1,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 94.3,
+   "ms": 3060,
+   "thru": 9,
+   "cross": 2,
+   "bad": 1,
+   "ov": 0
+  }
+ },
+ {
+  "code": "TX",
+  "zq": {
+   "quad": 83.1,
+   "ms": 2329,
+   "thru": 97,
+   "cross": 39,
+   "bad": 6,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 83.1,
+   "ms": 3678,
+   "thru": 83,
+   "cross": 35,
+   "bad": 4,
+   "ov": 0
+  }
+ },
+ {
+  "code": "UB",
+  "zq": {
+   "err": "没有真值（map_ub.txt）"
+  },
+  "exp": {
+   "err": "没有真值（map_ub.txt）"
+  }
+ },
+ {
+  "code": "UF",
+  "zq": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  },
+  "exp": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  }
+ },
+ {
+  "code": "UG",
+  "zq": {
+   "quad": 88.9,
+   "ms": 728,
+   "thru": 17,
+   "cross": 4,
+   "bad": 2,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 91.9,
+   "ms": 938,
+   "thru": 8,
+   "cross": 3,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "US",
+  "zq": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  },
+  "exp": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  }
+ },
+ {
+  "code": "UW",
+  "zq": {
+   "quad": 95.8,
+   "ms": 1189,
+   "thru": 3,
+   "cross": 1,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 95.8,
+   "ms": 1396,
+   "thru": 2,
+   "cross": 1,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "VS",
+  "zq": {
+   "quad": 94.9,
+   "ms": 1551,
+   "thru": 13,
+   "cross": 3,
+   "bad": 1,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 94.8,
+   "ms": 2022,
+   "thru": 11,
+   "cross": 4,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "VX",
+  "zq": {
+   "quad": 94.3,
+   "ms": 3259,
+   "thru": 18,
+   "cross": 2,
+   "bad": 2,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 94.4,
+   "ms": 5013,
+   "thru": 11,
+   "cross": 3,
+   "bad": 2,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WAO7",
+  "zq": {
+   "quad": 96.2,
+   "ms": 157,
+   "thru": 0,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 96.2,
+   "ms": 114,
+   "thru": 0,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WARA",
+  "zq": {
+   "quad": 94.6,
+   "ms": 108,
+   "thru": 3,
+   "cross": 0,
+   "bad": 2,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 94.6,
+   "ms": 123,
+   "thru": 3,
+   "cross": 0,
+   "bad": 2,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WARB",
+  "zq": {
+   "quad": 62.9,
+   "ms": 268,
+   "thru": 26,
+   "cross": 7,
+   "bad": 2,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 62.6,
+   "ms": 399,
+   "thru": 17,
+   "cross": 3,
+   "bad": 2,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WARC",
+  "zq": {
+   "quad": 94.4,
+   "ms": 823,
+   "thru": 13,
+   "cross": 6,
+   "bad": 2,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 94.5,
+   "ms": 1049,
+   "thru": 9,
+   "cross": 10,
+   "bad": 2,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WARD",
+  "zq": {
+   "quad": 68.6,
+   "ms": 677,
+   "thru": 16,
+   "cross": 2,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 72.8,
+   "ms": 929,
+   "thru": 10,
+   "cross": 2,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WARE",
+  "zq": {
+   "quad": 86.8,
+   "ms": 223,
+   "thru": 8,
+   "cross": 1,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 87.1,
+   "ms": 341,
+   "thru": 5,
+   "cross": 1,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WARF",
+  "zq": {
+   "quad": 87.8,
+   "ms": 1437,
+   "thru": 54,
+   "cross": 20,
+   "bad": 1,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 88.6,
+   "ms": 2192,
+   "thru": 37,
+   "cross": 18,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WARG",
+  "zq": {
+   "quad": 95.7,
+   "ms": 806,
+   "thru": 2,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 95.7,
+   "ms": 1019,
+   "thru": 2,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WAUA",
+  "zq": {
+   "quad": 39.2,
+   "ms": 218,
+   "thru": 50,
+   "cross": 25,
+   "bad": 10,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 38.0,
+   "ms": 361,
+   "thru": 37,
+   "cross": 27,
+   "bad": 8,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WBLA",
+  "zq": {
+   "quad": 94.1,
+   "ms": 210,
+   "thru": 11,
+   "cross": 2,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 94.7,
+   "ms": 261,
+   "thru": 8,
+   "cross": 2,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WDSR",
+  "zq": {
+   "quad": 86.7,
+   "ms": 59,
+   "thru": 0,
+   "cross": 1,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 86.7,
+   "ms": 40,
+   "thru": 0,
+   "cross": 1,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WGWR",
+  "zq": {
+   "quad": 83.6,
+   "ms": 136,
+   "thru": 11,
+   "cross": 1,
+   "bad": 1,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 83.9,
+   "ms": 178,
+   "thru": 5,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WHIR",
+  "zq": {
+   "quad": 86.0,
+   "ms": 260,
+   "thru": 6,
+   "cross": 1,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 86.0,
+   "ms": 351,
+   "thru": 5,
+   "cross": 1,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WMPA",
+  "zq": {
+   "quad": 95.8,
+   "ms": 181,
+   "thru": 0,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 95.8,
+   "ms": 135,
+   "thru": 0,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WORA",
+  "zq": {
+   "quad": 97.7,
+   "ms": 1003,
+   "thru": 11,
+   "cross": 2,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 97.7,
+   "ms": 1270,
+   "thru": 6,
+   "cross": 1,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WPGA",
+  "zq": {
+   "quad": 91.0,
+   "ms": 502,
+   "thru": 14,
+   "cross": 0,
+   "bad": 2,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 91.2,
+   "ms": 642,
+   "thru": 7,
+   "cross": 1,
+   "bad": 2,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WPTA",
+  "zq": {
+   "quad": 89.4,
+   "ms": 171,
+   "thru": 7,
+   "cross": 1,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 90.5,
+   "ms": 231,
+   "thru": 8,
+   "cross": 0,
+   "bad": 1,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WRFA",
+  "zq": {
+   "quad": 93.7,
+   "ms": 156,
+   "thru": 4,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 93.8,
+   "ms": 227,
+   "thru": 2,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WRFB",
+  "zq": {
+   "quad": 89.9,
+   "ms": 136,
+   "thru": 6,
+   "cross": 2,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 89.4,
+   "ms": 164,
+   "thru": 5,
+   "cross": 2,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WRRA",
+  "zq": {
+   "quad": 93.6,
+   "ms": 601,
+   "thru": 19,
+   "cross": 5,
+   "bad": 3,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 93.9,
+   "ms": 868,
+   "thru": 13,
+   "cross": 5,
+   "bad": 3,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WRSA",
+  "zq": {
+   "quad": 78.8,
+   "ms": 72,
+   "thru": 3,
+   "cross": 1,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 81.8,
+   "ms": 58,
+   "thru": 1,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WSKA",
+  "zq": {
+   "quad": 85.6,
+   "ms": 151,
+   "thru": 8,
+   "cross": 1,
+   "bad": 2,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 85.4,
+   "ms": 199,
+   "thru": 4,
+   "cross": 1,
+   "bad": 2,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WSKB",
+  "zq": {
+   "quad": 95.1,
+   "ms": 280,
+   "thru": 2,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 95.1,
+   "ms": 294,
+   "thru": 1,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WSKC",
+  "zq": {
+   "quad": 95.3,
+   "ms": 131,
+   "thru": 1,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 95.7,
+   "ms": 98,
+   "thru": 0,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WSKD",
+  "zq": {
+   "quad": 81.1,
+   "ms": 307,
+   "thru": 37,
+   "cross": 5,
+   "bad": 3,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 80.2,
+   "ms": 495,
+   "thru": 30,
+   "cross": 8,
+   "bad": 3,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WSSR",
+  "zq": {
+   "quad": 96.4,
+   "ms": 44,
+   "thru": 1,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 96.4,
+   "ms": 38,
+   "thru": 1,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WSUR",
+  "zq": {
+   "quad": 94.8,
+   "ms": 80,
+   "thru": 2,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 95.7,
+   "ms": 87,
+   "thru": 1,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WTDA",
+  "zq": {
+   "quad": 96.4,
+   "ms": 198,
+   "thru": 5,
+   "cross": 1,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 95.6,
+   "ms": 262,
+   "thru": 3,
+   "cross": 2,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WTDB",
+  "zq": {
+   "quad": 95.0,
+   "ms": 306,
+   "thru": 9,
+   "cross": 2,
+   "bad": 2,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 94.9,
+   "ms": 401,
+   "thru": 6,
+   "cross": 2,
+   "bad": 2,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WVWA",
+  "zq": {
+   "quad": 93.1,
+   "ms": 205,
+   "thru": 3,
+   "cross": 0,
+   "bad": 1,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 93.2,
+   "ms": 235,
+   "thru": 3,
+   "cross": 0,
+   "bad": 1,
+   "ov": 0
+  }
+ },
+ {
+  "code": "WVWB",
+  "zq": {
+   "quad": 97.6,
+   "ms": 106,
+   "thru": 0,
+   "cross": 0,
+   "bad": 1,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 97.6,
+   "ms": 71,
+   "thru": 0,
+   "cross": 0,
+   "bad": 1,
+   "ov": 0
+  }
+ },
+ {
+  "code": "XM",
+  "zq": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  },
+  "exp": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  }
+ },
+ {
+  "code": "XW",
+  "zq": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  },
+  "exp": {
+   "err": "没有真值（map_<reg>.txt 缺失）"
+  }
+ },
+ {
+  "code": "Z1",
+  "zq": {
+   "quad": 97.6,
+   "ms": 217,
+   "thru": 1,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 97.6,
+   "ms": 269,
+   "thru": 1,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "Z2",
+  "zq": {
+   "quad": 92.1,
+   "ms": 432,
+   "thru": 0,
+   "cross": 0,
+   "bad": 1,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 92.1,
+   "ms": 381,
+   "thru": 0,
+   "cross": 0,
+   "bad": 1,
+   "ov": 0
+  }
+ },
+ {
+  "code": "Z3",
+  "zq": {
+   "quad": 93.2,
+   "ms": 496,
+   "thru": 4,
+   "cross": 0,
+   "bad": 1,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 92.9,
+   "ms": 662,
+   "thru": 2,
+   "cross": 0,
+   "bad": 1,
+   "ov": 0
+  }
+ },
+ {
+  "code": "Z4",
+  "zq": {
+   "quad": 97.3,
+   "ms": 874,
+   "thru": 0,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 97.3,
+   "ms": 823,
+   "thru": 0,
+   "cross": 0,
+   "bad": 0,
+   "ov": 0
+  }
+ },
+ {
+  "code": "Z5",
+  "zq": {
+   "quad": 92.3,
+   "ms": 890,
+   "thru": 6,
+   "cross": 0,
+   "bad": 1,
+   "ov": 0
+  },
+  "exp": {
+   "quad": 91.7,
+   "ms": 1256,
+   "thru": 5,
+   "cross": 0,
+   "bad": 1,
+   "ov": 0
+  }
+ }
+]

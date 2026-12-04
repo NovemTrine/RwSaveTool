@@ -33,6 +33,7 @@ SHOTS = os.path.join(ROOT, "build", "_shots")
 os.makedirs(SHOTS, exist_ok=True)
 sys.path.insert(0, ROOT)
 from core.bridge import Api  # noqa: E402
+from core.uiload import open_ui  # noqa: E402
 
 TITLE = "RwSaveTool 闭包检查"
 # 邻接整个缺失的三个区域（实测）：闭包在这里必须主动放弃判断
@@ -43,11 +44,9 @@ SAMPLE = ("GW", "SB", "CC", "TR")
 
 def main() -> int:
     api = Api()
-    with open(os.path.join(ROOT, "ui", "rw_gui.html"), encoding="utf-8") as fh:
-        html = fh.read()
 
-    window = webview.create_window(TITLE, html=html, js_api=api,
-                                   width=1280, height=860, hidden=True)
+    window, _ui = open_ui(TITLE, js_api=api,
+                          width=1280, height=860, hidden=True)
     api.attach(window)
 
     out: dict = {"errors": [], "cases": {}}

@@ -27,6 +27,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from core.regmap import adapter, fx, svg        # noqa: E402
+from core.uiload import entry_path, open_ui  # noqa: E402
 
 OUT = os.path.join(ROOT, "build", "_shots", "page")
 
@@ -124,7 +125,7 @@ def verify_no_corrupt() -> None:
     # 前端源码：画圆那段删干净（只查**调用点**，注释里提到名字不算——注释里确实写着
     # "配色项与 --rm-corrupt 早就删了"，所以这里查的是带冒号的 CSS 声明与 fxc 调用）
     try:
-        html = open(os.path.join(ROOT, "ui", "rw_gui.html"), encoding="utf-8").read()
+        html = open(entry_path(), encoding="utf-8").read()
     except OSError:
         html = ""
     expect("fxc('corrupt'" not in html, "ui/rw_gui.html 里还有 fxc('corrupt') 取色")
@@ -149,7 +150,7 @@ def verify_water_alpha() -> None:
     expect("fill-opacity:0.88" not in body, "SVG 里还有旧的水透明度 0.88")
 
     try:
-        html = open(os.path.join(ROOT, "ui", "rw_gui.html"), encoding="utf-8").read()
+        html = open(entry_path(), encoding="utf-8").read()
     except OSError:
         html = ""
     m_full = re.search(r"paint\(fw\.full\[0\], fw\.full\[1\], ([\d.]+)\)", html)
@@ -202,10 +203,8 @@ def webview_shots() -> None:
     from core.bridge import Api                  # noqa: E402
 
     api = Api()
-    with open(os.path.join(ROOT, "ui", "rw_gui.html"), encoding="utf-8") as fh:
-        html = fh.read()
-    window = webview.create_window("RwSaveTool W4-fx 检查", html=html, js_api=api,
-                                   width=1400, height=900, hidden=True)
+    window, _ui = open_ui("RwSaveTool W4-fx 检查", js_api=api,
+                          width=1400, height=900, hidden=True)
     api.attach(window)
     os.makedirs(OUT, exist_ok=True)
     result: dict = {}

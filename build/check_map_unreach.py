@@ -34,6 +34,7 @@ SHOTS = os.path.join(ROOT, "build", "_shots")
 os.makedirs(SHOTS, exist_ok=True)
 sys.path.insert(0, ROOT)
 from core.bridge import Api  # noqa: E402
+from core.uiload import open_ui  # noqa: E402
 
 TITLE = "RwSaveTool 不可达显示检查"
 # White 存档下实测：SB 有 8 间不可达（其中 3 座是门，门不参与隐藏），SK 一间都没有。
@@ -43,10 +44,8 @@ CLEAN = "SK"
 
 def main() -> int:
     api = Api()
-    with open(os.path.join(ROOT, "ui", "rw_gui.html"), encoding="utf-8") as fh:
-        html = fh.read()
-    window = webview.create_window(TITLE, html=html, js_api=api,
-                                   width=1280, height=900, hidden=True)
+    window, _ui = open_ui(TITLE, js_api=api,
+                          width=1280, height=900, hidden=True)
     api.attach(window)
 
     out: dict = {"errors": []}

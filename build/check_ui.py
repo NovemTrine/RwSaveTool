@@ -26,6 +26,7 @@ import webview  # noqa: E402
 
 from core import paths  # noqa: E402
 from core.bridge import Api  # noqa: E402
+from core.uiload import entry_path, open_ui  # noqa: E402
 
 TR_FILE = os.path.join(paths.data_dir(), "_translations.json")
 
@@ -52,11 +53,11 @@ def restore_tr(snapshot: str) -> None:
 def main() -> int:
     snapshot = read_tr()
     api = Api()
-    with open(os.path.join(ROOT, "ui", "rw_gui.html"), encoding="utf-8") as fh:
-        html = fh.read()
 
-    window = webview.create_window("RwSaveTool UI 检查", html=html, js_api=api,
-                                   width=1400, height=900, hidden=True)
+    # 静态检查用（数媒体查询断点），不再灌进窗口
+    html = open(entry_path(), encoding="utf-8").read()
+    window, _ui = open_ui("RwSaveTool UI 检查", js_api=api,
+                          width=1400, height=900, hidden=True)
     api.attach(window)
     out: dict = {}
 

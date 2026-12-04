@@ -16,6 +16,11 @@ __pycache__/
 # ---------- 构建产物 ----------
 dist/
 dist_onefile/
+# 例外：界面构建产物必须进仓库。
+# P0（2026-12-04）起界面由 ui/dist/index.html 经本机回环服务加载，
+# 20 个回归脚本与 PyInstaller 打包都直接依赖它；缺了它干净克隆跑不了任何检查。
+!ui/dist/
+!ui/dist/**
 build/_work/
 build/_stage/
 build/_shots/

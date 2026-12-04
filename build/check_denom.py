@@ -33,6 +33,7 @@ SHOTS = os.path.join(ROOT, "build", "_shots")
 os.makedirs(SHOTS, exist_ok=True)
 sys.path.insert(0, ROOT)
 from core.bridge import Api  # noqa: E402
+from core.uiload import entry_path, open_ui  # noqa: E402
 from core.regmap import adapter  # noqa: E402
 
 TITLE = "RwSaveTool 分母口径检查"
@@ -71,10 +72,10 @@ def _off_sources():
 
 def main() -> int:
     api = Api()
-    with open(os.path.join(ROOT, "ui", "rw_gui.html"), encoding="utf-8") as fh:
-        html = fh.read()
-    window = webview.create_window(TITLE, html=html, js_api=api,
-                                   width=1180, height=860, hidden=True)
+    # 静态检查用（对照前端正则与后端常量），不再灌进窗口
+    html = open(entry_path(), encoding="utf-8").read()
+    window, _ui = open_ui(TITLE, js_api=api,
+                          width=1180, height=860, hidden=True)
     api.attach(window)
 
     out: dict = {"errors": [], "cases": {}}
