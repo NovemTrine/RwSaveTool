@@ -48,6 +48,7 @@ sys.path.insert(0, ROOT)
 
 from core import save_io  # noqa: E402
 from core.bridge import Api  # noqa: E402
+from core.uiload import open_ui  # noqa: E402
 
 TITLE = "RwSaveTool 对拍"
 
@@ -102,10 +103,7 @@ def main() -> int:
     # 不弹对话框、也不写 config：直接把「选中的文件」交给 UI 的既有加载路径
     api.pick_save = lambda: save_io.read_save_file(picked["path"])
 
-    with open(os.path.join(ROOT, "ui", "rw_gui.html"), encoding="utf-8") as fh:
-        html = fh.read()
-    window = webview.create_window(TITLE, html=html, js_api=api,
-                                   width=1200, height=800, hidden=True)
+    window, _server = open_ui(TITLE, js_api=api, width=1200, height=800, hidden=True)
     api.attach(window)
 
     errs: list[str] = []

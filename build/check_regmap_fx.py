@@ -124,12 +124,22 @@ def verify_no_corrupt() -> None:
 
     # 前端源码：画圆那段删干净（只查**调用点**，注释里提到名字不算——注释里确实写着
     # "配色项与 --rm-corrupt 早就删了"，所以这里查的是带冒号的 CSS 声明与 fxc 调用）
-    try:
-        html = open(entry_path(), encoding="utf-8").read()
-    except OSError:
-        html = ""
-    expect("fxc('corrupt'" not in html, "ui/rw_gui.html 里还有 fxc('corrupt') 取色")
-    expect("--rm-corrupt:" not in html, "ui/rw_gui.html 的 CSS 里还有 --rm-corrupt 声明")
+    # P6：界面是 Vite 产物，JS/CSS 都外链了 —— 只读 index.html 等于查了个空壳
+    # （两条断言会永远「绿」，因为它压根看不到代码）。这里连产物资源一起读。
+    root = os.path.dirname(entry_path())
+    chunks = []
+    for rel in (os.path.basename(entry_path()),
+                os.path.join("assets", "app.js"),
+                os.path.join("assets", "index.css")):
+        try:
+            with open(os.path.join(root, rel), encoding="utf-8") as fh:
+                chunks.append(fh.read())
+        except OSError:
+            continue
+    html = "\n".join(chunks)
+    expect(bool(chunks), "读不到界面产物（index.html / assets）")
+    expect("fxc('corrupt'" not in html, "界面产物里还有 fxc('corrupt') 取色")
+    expect("--rm-corrupt:" not in html, "界面产物的 CSS 里还有 --rm-corrupt 声明")
 
 
 def verify_water_alpha() -> None:
@@ -149,12 +159,15 @@ def verify_water_alpha() -> None:
            "SVG 里找不到 fill-opacity:%.2f（水没按 WATER_OPACITY 画）" % full)
     expect("fill-opacity:0.88" not in body, "SVG 里还有旧的水透明度 0.88")
 
+    # P6：房间卡的绘制搬到了 `web/src/domain/roomDraw.js`（构建产物会被压缩改名，
+    # 按 `fw.full` 这种局部变量名去 app.js 里找不可靠）。读源码，判据不变。
     try:
-        html = open(entry_path(), encoding="utf-8").read()
+        src = open(os.path.join(ROOT, "web", "src", "domain", "roomDraw.js"),
+                   encoding="utf-8").read()
     except OSError:
-        html = ""
-    m_full = re.search(r"paint\(fw\.full\[0\], fw\.full\[1\], ([\d.]+)\)", html)
-    m_band = re.search(r"paint\(fw\.band\[0\], fw\.band\[1\], ([\d.]+)\)", html)
+        src = ""
+    m_full = re.search(r"paint\(fw\.full\[0\], fw\.full\[1\], ([\d.]+)\)", src)
+    m_band = re.search(r"paint\(fw\.band\[0\], fw\.band\[1\], ([\d.]+)\)", src)
     expect(m_full is not None, "房间卡里找不到 paint(fw.full…) 的透明度")
     expect(m_band is not None, "房间卡里找不到 paint(fw.band…) 的透明度")
     if m_full and m_band:

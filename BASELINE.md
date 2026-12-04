@@ -114,7 +114,7 @@ BASELINE OK
 
 ### 2.4 口径公式
 
-代码里的真实实现（`ui/rw_gui.html`）：
+代码里的真实实现（`web/src/domain/completion.js`）：
 
 - `applyConditional()`（约 3054 行）遍历房间集合，四档剔除：
   - **条件房间** `cond`：`EXCLUSIVEROOM` / `HIDEROOM` 声明属于别的角色 → **两种口径都剔**；

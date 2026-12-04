@@ -90,9 +90,10 @@ def write_docs() -> int:
     with io.open(os.path.join(PKG, "README.txt"), "w", encoding="utf-8", newline="\r\n") as fh:
         fh.write(text)
 
-    ui = os.path.join(PKG, "_internal", "ui", "rw_gui.html")
+    # P6：界面是 Vite 产物目录 ui/dist（index.html + assets/），不再是单文件。
+    ui = os.path.join(PKG, "_internal", "ui", "dist", "index.html")
     ui_md5 = digest(ui, "md5") if os.path.isfile(ui) else "（未打包）"
-    ui_rel = "_internal/ui/rw_gui.html"
+    ui_rel = "_internal/ui/dist/index.html"
     core = os.path.join(ROOT, "core", "__init__.py")
     ver_name, rel_date = VERSION_NAME, RELEASE_DATE
     if os.path.isfile(core):
@@ -149,12 +150,12 @@ def write_docs() -> int:
         "%APPDATA%\\RwSaveTool\\ 下，不影响使用。",
         "",
         "【本版要点】",
-        "· 区域地图：这一局走不到的房间默认不画（不是压暗），右侧计数与清单也不再计入",
-        "· 完成度：剧情 / 梦境 / 过去世界与整片别角色的房间改为「归档」，不占分母",
-        "· GW 的 Spear / Artificer：13 条条件连接接回来了，41 间专属房终于有入口",
-        "· 修复：条件改写的落点算错了槽位——9 条改写曾顶掉 7 条真实边，GW 裂成 4 块",
-        "· 内部：可达性改吃拓扑同一份连接图；藏起来的房间会重排，不留空位和线头",
-        "· 开发者：行为基线四件套 + 条件改写落点离线校验（check_cond_slots）",
+        "· 界面整段重写为 Vue 3 + Pinia + Vite（源码在 web/src，产物在 _internal/ui/dist）",
+        "· 载入方式改为本机回环静态服务（只监听 127.0.0.1、端口随机）；RPC 仍只走 pywebview",
+        "· 分析口径、数字、配色、快捷键一概没变：同一份存档的读数与 1.3.4 逐字节相同",
+        "· 顺带修两处真问题：宽松口径下总览少算一间（SE 78→77）、拓扑图导出缺小样与体积",
+        "· 体积：界面产物 381 KB（JS）+ 61 KB（CSS），比原来的单文件 606 KB 更小、可分包缓存",
+        "· 开发者：57 个回归钩子全部保留；39 个检查脚本照旧可用（改前端后需 npm run build）",
         "",
     ]
     with io.open(os.path.join(PKG, "VERSION.txt"), "w", encoding="utf-8", newline="\r\n") as fh:
@@ -182,7 +183,8 @@ def main() -> int:
     key_files = [
         "RwSaveTool.exe",
         "RwSaveTool-onefile.exe",
-        "_internal/ui/rw_gui.html",
+        "_internal/ui/dist/index.html",
+        "_internal/ui/dist/assets/app.js",
         "_internal/data/region_map.json",
         "_internal/data/region_reach.json",
         "_internal/data/region_access.json",

@@ -7,7 +7,7 @@
     2. 分数：白猫基础分 / 击杀分 / **无通行证乘数**（v1.3.2 §28 起 total = round(base × saint)）
     3. 击杀页：没有「随身物品」、有环形图与滑块、Top N 合并「其他」
     4. 概览页：已无「收集品」卡片、无「随身物品」字样（收集内容 v1.3.2 整块下线，
-       见 `rw_gui.html` 里「原『收集』页的收集品内容已整块下线」那段注释）
+       见 `web/src/domain/constants.js` 里「原『收集』页的收集品内容已整块下线」那段注释）
     5. 统计页：有「各战役统计」表、有数据行、不再有「数值 A/B」
     6. 标签：只有 4 个（overview / regions / stats / other），旧的 collect / passages /
        global / docs 已下线——`TAB_ALIAS` 只负责把旧配置里的 tab 映射过去

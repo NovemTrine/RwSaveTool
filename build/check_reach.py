@@ -33,7 +33,7 @@ from core.uiload import open_ui  # noqa: E402
 TITLE = "RwSaveTool 可达检查"
 CFG = os.path.join(ROOT, "config.json")
 
-# 与 ui/rw_gui.html 的 ROOM_OWNER 表保持一致：房间名带这些词 = 某角色专属房间。
+# 与 web/src/domain/reach.js 的 ROOM_OWNER 表保持一致：房间名带这些词 = 某角色专属房间。
 # 改那边的正则就要同步改这里，否则下面 ok_only_role 会误报。
 ROLE_HINT = (
     "SAINT", "ARTIFICER", "ARTY", "SPEARMASTER", "SPEAR",

@@ -43,6 +43,7 @@ from core import paths  # noqa: E402
 paths.data_dir = lambda: os.path.join(DIST, "region_data")
 
 from core.bridge import Api  # noqa: E402
+from core.uiload import open_ui  # noqa: E402
 
 
 def karma_ok() -> tuple[bool, str]:
@@ -65,13 +66,17 @@ def karma_ok() -> tuple[bool, str]:
 
 
 def main() -> int:
-    html_path = os.path.join(DIST, "_internal", "ui", "rw_gui.html")
-    with open(html_path, encoding="utf-8") as fh:
-        html = fh.read()
+    # P6：包里的界面是 ui/dist（回环服务加载）。这里直接指到包内目录，
+    # 顺带验证"打包后 index.html + assets/ 都在、且服务能起来"。
+    ui_root = os.path.join(DIST, "_internal", "ui", "dist")
+    index = os.path.join(ui_root, "index.html")
+    if not os.path.isfile(index):
+        print("FAIL：包里没有 ui/dist/index.html")
+        return 1
 
     api = Api()
-    window = webview.create_window("release verify", html=html, js_api=api,
-                                   width=1280, height=860, hidden=True)
+    window, _server = open_ui("release verify", js_api=api, width=1280, height=860,
+                              hidden=True, root=ui_root)
     api.attach(window)
     result: dict = {}
 

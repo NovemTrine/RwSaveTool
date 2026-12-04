@@ -1,6 +1,6 @@
 """把「几何图」那一页拼成静态 HTML 并截图：不动桌面壳也能看真实观感。
 
-做法：借 `ui/rw_gui.html` 的样式表 + `regmap_svg` 出的 SVG，按弹窗结构拼一页。
+做法：借 `ui/dist/assets/index.css` 样式表 + `regmap_svg` 出的 SVG，按弹窗结构拼一页。
 所以它跟工具里看到的是**同一份 CSS、同一份 SVG、同一套配色变量**。
 
 默认用 `density=4`（工具里放大 2 倍后自动换的那一层），所以预览的清晰度 = 工具放大后的清晰度。
@@ -30,7 +30,7 @@ from core import bridge                        # noqa: E402
 from core.regmap.svg import PALETTE            # noqa: E402
 from core.uiload import entry_path             # noqa: E402
 
-# 与 `ui/rw_gui.html` 的 `ROOM_PALETTE_DEFAULT.dark` 同步：工具里的默认配色取房间卡那套
+# 与 `web/src/domain/roomPalette.js` 的默认值同步：工具里的默认配色取房间卡那套
 ROOM_DARK = {"air": "#535353", "solid": "#2f2f2f", "slope": "#2f2f2f", "climb": "#3c3c3c",
              "pipe": "#777777", "beam": "#f2c66d", "exit": "#2fed2f", "den": "#ed2f2f",
              "creature": "#2f2fed"}
@@ -128,11 +128,14 @@ stage.addEventListener('dblclick', fit);
 
 def page(code: str, svg: str, rooms: int, links: int, sub: str, density: int,
          colors: dict | None = None) -> str:
-    # P0：界面来源改由加载层决定（默认 ui/dist/index.html）。
-    # P3 起 Vite 会把 CSS 外链成 assets/app.css，届时这里要改成「读 index.html + 读 css 文件」
-    # 才能继续抽到样式；现在 dist 里是与旧版同字节的单文件，行为不变。
+    # P6：界面是 Vite 产物 —— CSS 在 assets/index.css，index.html 只剩挂载点。
+    # 先把内嵌样式抽出来（兼容单文件），抽不到就读外链那份。
     html = open(entry_path(), encoding="utf-8").read()
     css = "\n".join(re.findall(r"<style[^>]*>(.*?)</style>", html, re.S))
+    if not css.strip():
+        css_path = os.path.join(os.path.dirname(entry_path()), "assets", "index.css")
+        with open(css_path, encoding="utf-8") as fh:
+            css = fh.read()
     m = re.search(r"<body([^>]*)>", html)
     battr = m.group(1) if m else ""
     base = default_colors()

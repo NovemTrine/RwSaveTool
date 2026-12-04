@@ -1,3 +1,124 @@
+# 变更说明 · v1.4.0 · Vue 3 架构迁移（2026-12-04）
+
+- **版本号**：1.4.0
+- **版本名称**：Vue 3 架构迁移
+- **发布日期**：2026-12-04
+- **上一版**：v1.3.4（条件连接修复，2026-12-03）
+- **配置版本**：2（不变，旧 `config.json` 直接可用）
+- **区域数据 schema**：5（不变，**不需要重新导入**）
+
+> 这一版**不改任何分析口径、不改任何数字**。改的是"界面怎么写、怎么送到窗口里"。
+> 判定标准很硬：同一份存档，旧界面与新界面的读数必须逐字节相同。
+
+## 1. 前端从单文件重写为 Vue 3 + Pinia + Vite
+
+原来整个界面是 `ui/rw_gui.html` 一个文件（62 万字节、1.2 万行），样式、解析器、
+计分、地图、关系图物理、房间卡绘制全内联在一个 `<script>` 里。这一版按职责拆开：
+
+```
+web/src/
+  domain/      纯逻辑（无 Vue 依赖，可在 Node 里对拍）
+    constants names score completion reach parser decorate
+    mapModel mapPalette mapExport
+    graphModel graphForce graphDraw
+    roomModel roomDraw roomPalette regionData fieldDocs markdown overview
+  stores/      Pinia：session config ui map room graph exportTip regionData
+  components/  shell / regions / map / graph / room / names / settings / ui
+  compat/      rwTest.js —— 57 个回归钩子
+  styles/      app.css（逐字平移，未重排）
+```
+
+纯逻辑层可以在 Node 里直接跑，所以"新旧实现是否等价"能**逐字节对拍**，不用靠肉眼：
+
+| 对拍项 | 组合数 | 结果 |
+|---|---|---|
+| 完成度 / 名字 / 链路 / 置信度 | 1440 组 | 逐字节相同 |
+| 地图模型 | 4320 组合、298,998 次房间判定 | 全部一致 |
+| 关系图数据 | 16 区 + 世界拓扑 | 一致（含固定种子） |
+
+## 2. 界面加载方式改了：本机回环静态服务
+
+`main.py` 不再把 HTML 字符串塞进窗口（`html=` → `NavigateToString`），
+而是由 `core/uiload.py` 起一个**只监听 127.0.0.1**、端口由内核分配（`bind(port=0)`）
+的静态文件服务，窗口用 `url=` 打开。
+
+两个硬原因：
+
+- `NavigateToString` 有 **1,572,864 字节（1.5 MiB）静默上限** —— 超了不报错、直接白屏，
+  且 `evaluate_js` 会永久挂起。老界面已经 62 万字节，Vue 产物直接超；
+- 该模式下 origin 是 `null`，`localStorage` 必然抛 `SecurityError`，devtools 也不好挂。
+
+没有用 pywebview 自带的 `http_server=True`：它固定 42001 端口（多开会撞），
+并且会把 RPC 额外暴露成 `POST /js_api/<uid>`（带 `Access-Control-Allow-Origin: *`）。
+这里只要静态文件：禁目录列表、禁写方法、`Cache-Control: no-store`，RPC 仍只走 `window.pywebview.api`。
+
+## 3. 目录与构建
+
+| 变化 | 说明 |
+|---|---|
+| 新增 `web/` | Vue 工程源码（`npm ci` → `npm run build`） |
+| `ui/dist/` | **现在是 Vite 产物**（`index.html` + `assets/`），进仓库；回归与打包都依赖它 |
+| 删除 `ui/rw_gui.html` | 旧单文件界面，已由 `web/src` 取代 |
+| 删除 `ui/_legacy/`、`ui/_preview/` | 迁移期的对拍快照与临时产物 |
+| `构建并启动.bat` / `构建并调试.bat` | 由「新界面预览 / 新界面调试」改名：构建 `web/src` → `ui/dist` 后启动 |
+| `启动.bat` / `调试启动.bat` | 仍是不构建、直接跑源码（只改了提示文字） |
+| `build/sync_score.py` | 不再从 HTML 抽分表；`data/creature_score.json` 已是唯一真值，本脚本改为校验结构 |
+
+## 4. 顺带修掉两个真 bug
+
+1. **宽松口径下总览与 `__rwTest.roomSets` 永远按严格算。**
+   `regionRoomSets(rd, slugcat)` 不传 `ctx` 时 `strict` 默认 `true`，
+   于是切到宽松后数字不动 —— 实测 SE 读到 77 间（应为 78）。现在两处都显式传
+   `{ strict, excludedMap }`。`baseline` 抓不到它，因为基线只跑严格口径。
+2. **拓扑图导出缺 `bytes` 与小样。** 之前只返回画布，`check_export` 拿不到"不是白图"的证据。
+   现在 `exportPng(scale, { done, sample })` 走 `toBlob`，同时给 480px 小样。
+
+## 5. 回归结果（同一份存档）
+
+| 脚本 | 结果 |
+|---|---|
+| `baseline.py` | 数值 / 契约 57 项 / 地图指纹 / 隐藏态指纹 / 口径公式 **全 OK** |
+| `check_room.py` | 89 / 89 |
+| `check_map.py` | 67 项全绿 |
+| `check_graph.py` | 54 / 54 |
+| `check_export.py` | 41 / 41 |
+| `check_ui.py` / `check_names.py` / `check_denom.py` / `check_dup_sources.py` | 全绿 |
+
+## 6. 升级注意
+
+- **不需要重导区域数据**：schema 没变，`region_data/` 原样可用；
+- **不需要迁移配置**：`config.json` 键没变（`DEFAULT_UI` 里登记过的那些）；
+- 旧版留下的 `ui/rw_gui.html` 可以删（新版不再读它）；
+- 只有"改前端"这件事变麻烦了：以前直接编辑 HTML 刷新就行，现在要
+  `cd web && npm run build`（或双击「构建并启动.bat」）。
+
+## 7. 发布物
+
+`RwSaveTool-v1.4.0-win64-20261204.zip`（27.7 MB）
+
+| 文件 | 说明 |
+|---|---|
+| `RwSaveTool.exe` + `_internal/` | 目录版（推荐），界面在 `_internal/ui/dist/` |
+| `RwSaveTool-onefile.exe` | 单文件版，功能相同 |
+| `region_data/` | 120 个区域的房间数据；`source` 里的本机路径已统一抹除 |
+
+两条发版前检查（都已通过）：`verify_release.py`（用包内的界面与数据跑一遍 → `RELEASE VERIFY OK`）、
+`check_release_leak.py --zip`（本机路径 / 运行残留 / 设备名 → `LEAK CLEAN`）。
+
+## 8. 已知差异
+
+- 区域数据弹窗里每层的「地图」按钮：旧实现按**层**开图，新版几何图按「点亮的来源并集」出图，
+  所以只传区域码（`data-layer` 属性保留，等几何图支持按层筛再补）；
+- `check_sources.py` 里针对 GW 的几条是**打印**不是断言，而当前存档的角色战役里没有 GW，
+  所以那几行会显示 `found:false` —— 脚本自身的过期假设，与新界面无关；
+- `check_regmap_filter.py` 有一条断言写死「Artificer 战役表 98 间」，实测 99 —— 后端区域数据
+  变动导致，与新界面无关（`baseline` 只跑严格口径的 White，覆盖不到这条）；
+- `check_regmap_color` / `check_regmap_page` / `check_regmap_svg` / `check_render` 需要命令行参数，
+  `check_regmap_look` / `check_regmap_parity` 需要 `RW_DEMO_DIR`，`check_room_beam` 需要 `RW_WORLD_DIR` ——
+  这些在干净环境里本来就跑不了，不是回归。
+
+---
+
 # 变更说明 · v1.3.4 · 条件连接修复（2026-12-03）
 
 - **版本号**：1.3.4

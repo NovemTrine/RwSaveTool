@@ -83,24 +83,33 @@ python -c "d=open('启动.bat','rb').read(); print(d.count(b'\r\n'), d.count(b'\
 
 ```
 main.py
-  └─ pywebview 窗口 ── 加载 ui/rw_gui.html（单文件，file:// 直开，无 HTTP 服务）
+  └─ core/uiload.py：起一个只监听 127.0.0.1 的静态服务（端口由内核分配）
         │
-        └─ window.pywebview.api  ←→  core/bridge.py 的 Api 实例（49 个 RPC）
-                                        │
-                                        ├─ paths / save_io / sources / translations
-                                        ├─ mod_importer → region_store → region_data/*.json
-                                        └─ room_geo / room_render / room_cache
+        └─ pywebview 窗口 ── url=http://127.0.0.1:<随机端口>/
+              │               静态根 = ui/dist（Vite 产物：index.html + assets/）
+              │               源码   = web/src（Vue 3 + Pinia + Vite）
+              │
+              └─ window.pywebview.api  ←→  core/bridge.py 的 Api 实例（49 个 RPC）
+                                              │
+                                              ├─ paths / save_io / sources / translations
+                                              ├─ mod_importer → region_store → region_data/*.json
+                                              └─ room_geo / room_render / room_cache
 ```
 
-三条结构事实，改代码前必须知道：
+四条结构事实，改代码前必须知道：
 
-1. **前端是单文件**：样式、解析器、渲染、剧情分值表全内联在 `ui/rw_gui.html`。
-   `build_exe.py` 用 `--add-data ui;ui` 把它塞进 `_internal/`，`make_release.py` 会 grep 这个文件校验新鲜度。
-   所以任何把前端拆成多文件的方案，都要同步改这两处。
-2. **没有 HTTP 服务**：`file://` 直开，前端通过 `window.pywebview.api` 调 Python。
-   好处是没有端口冲突、没有 CORS；代价是不能用 `fetch` / ES module 的动态导入。
+1. **前端是 Vite 工程**：源码在 `web/src`（`domain/` 纯逻辑、`stores/` 状态、`components/` 视图），
+   构建产物在 `ui/dist`（**进仓库**，回归脚本与打包都直接依赖）。
+   改前端 → `cd web && npm run build`（或双击「构建并启动.bat」）；
+   改后端 → 直接重启 `main.py`。
+2. **有一个本机回环服务，但不是 API**：只发静态文件，禁目录列表、禁写方法、禁缓存。
+   不用 `html=` 是因为 `NavigateToString` 有 1.5 MiB 静默上限且 origin 为 `null`；
+   不用 pywebview 自带的 `http_server=True` 是因为它固定 42001 端口、还会把 RPC 暴露成 HTTP。
+   RPC 仍然只走 `window.pywebview.api`，没有 CORS、没有端口冲突（`bind(port=0)`）。
 3. **一次调用只传一个参数**：`bridgeCall(name, arg)`。要传多个值就包成对象 ——
    这是现有 49 个 RPC 的统一形状，别开特例。
+4. **`__rwTest` 是契约**：57 个钩子挂在 `window.__rwTest`，`baseline.py` 会逐个核对
+   `typeof` 与 `fn.length`（**禁用 rest 参数**，形参个数就是契约）。新增/改签名要同步 `BASELINE.md`。
 
 ### 2.2 `core/` 模块职责
 
@@ -145,7 +154,7 @@ grep -c "^    def [a-z]" core/bridge.py     # 应等于上表合计 49
 
 ### 2.4 前端结构
 
-**4 个标签**（`TABS`，`ui/rw_gui.html:3724`），快捷键 `1`–`4`：
+**4 个标签**（`TABS`，`web/src/domain/constants.js` + `components/shell/TabBar.vue`），快捷键 `1`–`4`：
 
 | 标签 | key | 内容 |
 |---|---|---|
@@ -446,7 +455,7 @@ key = (room_path, st_mtime_ns, st_size, layer_id, slugcat.lower(), px, fit, sky,
 | 范围 | HEAD 里的现状 | 说明 |
 |---|---|---|
 | `core/*.py`、`main.py`、多数 `build/*.py` | **LF** | 占多数（72 / 86 个 py） |
-| `ui/rw_gui.html`、`build/check_map.py`、`build/_release_smoke.py` 等 | **CRLF** | 少数，但都是关键文件 |
+| `build/check_map.py`、`build/_release_smoke.py`、`*.bat`、`CHANGELOG.md` | **CRLF** | 少数，但都是关键文件 |
 | `README.md`、`CHANGELOG.md` | **CRLF** | |
 | `DEVELOPMENT.md`、`build/_*.md` | **LF** | 本文就是 LF |
 | `*.bat` | **CRLF + GBK** | 必须，见 §1.3 |
@@ -460,7 +469,7 @@ key = (room_path, st_mtime_ns, st_size, layer_id, slugcat.lower(), px, fit, sky,
 
 ```bash
 python -c "
-for f in ['core/bridge.py','ui/rw_gui.html','CHANGELOG.md','DEVELOPMENT.md']:
+for f in ['core/bridge.py','build/check_map.py','CHANGELOG.md','DEVELOPMENT.md']:
     b=open(f,'rb').read(); print('%-22s CRLF %-5d LF %-5d' % (f,b.count(b'\r\n'),b.count(b'\n')))"
 ```
 
@@ -675,7 +684,7 @@ python build/baseline.py --only maps # 只跑一节
 
 # 5) 卫生检查
 #    包根无 config.json、无 _roomcache；
-#    _internal/ui/rw_gui.html 行数应与源码接近，且 grep "collectHTML|MK_ART" 为 0（否则是旧缓存）
+#    _internal/ui/dist/index.html 存在，且 grep "collectHTML|MK_ART" 为 0（否则是旧缓存）
 
 # 6) 随包文本 + 校验清单 + zip
 .venv/Scripts/python.exe build/make_release.py
@@ -774,8 +783,8 @@ print('文件',len(fs),'代码',len(codes),'层',L,'去重房间',len(rooms))"
 | 来源注册表 schema | `1` | `core/sources.py:24` |
 | 实机图缓存版本 | `4` | `core/room_cache.py:38` |
 | 配置版本 | `2` | `paths.DEFAULT_CONFIG` |
-| 标签页 | 4（概览 / 区域 / 统计 / 其他） | `ui/rw_gui.html:3724` |
-| `__rwTest` 钩子 | 56 | `ui/rw_gui.html` 尾部 |
+| 标签页 | 4（概览 / 区域 / 统计 / 其他） | `web/src/components/shell/TabBar.vue` |
+| `__rwTest` 钩子 | 57 | `web/src/compat/rwTest.js` |
 | 回归脚本 | 38 | `build/check*.py` |
 | 内置区域对照 | 100 条 | `data/region_map.json` |
 | 剧情分值表 | 95 种（wiki 59 / community 27 / unknown 9） | `data/creature_score.json` |

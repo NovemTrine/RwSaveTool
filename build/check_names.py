@@ -3,7 +3,7 @@
 用法： .venv/Scripts/python.exe build/check_names.py
 
 v1.3.2 起「收集页」与「全局解锁页」都已下线：前者整页删除（代币 / 珍珠 / 回响 / 广播全删），
-后者并入「统计」（`TAB_ALIAS.global = 'stats'`，见 `ui/rw_gui.html` 的 `TABS`）。
+后者并入「统计」（`TAB_ALIAS.global = 'stats'`，见 `web/src/domain/constants.js` 的 `TABS`）。
 所以这里验的是**统计页 + 译名弹窗**这条链，不再有「全局解锁页」可点。
 
 检查内容：

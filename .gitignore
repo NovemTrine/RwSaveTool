@@ -17,8 +17,9 @@ __pycache__/
 dist/
 dist_onefile/
 # 例外：界面构建产物必须进仓库。
-# P0（2026-12-04）起界面由 ui/dist/index.html 经本机回环服务加载，
-# 20 个回归脚本与 PyInstaller 打包都直接依赖它；缺了它干净克隆跑不了任何检查。
+# 界面由 ui/dist（Vite 产物，index.html + assets/）经本机回环服务加载，
+# 回归脚本与 PyInstaller 打包都直接依赖它；缺了它干净克隆跑不了任何检查。
+# 源码在 web/src/，改完用「构建并启动.bat」或 `cd web && npm run build` 重新生成。
 !ui/dist/
 !ui/dist/**
 build/_work/
@@ -43,6 +44,15 @@ region_data/
 region_data.bak*/
 sav
 userdata_backup_*/
+
+# ---------- 前端工程 ----------
+# 依赖与本地构建缓存不进仓库（41 MB 且随 npm 版本变）；源码与 package-lock 要进。
+node_modules/
+web/dist/
+web/.vite/
+
+# ---------- 前端对拍夹具（可再生成，内含本机存档路径）----------
+web/test/fixtures/.cache/
 
 # ---------- 回归与临时产物 ----------
 *_last.json

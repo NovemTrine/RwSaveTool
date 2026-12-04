@@ -28,7 +28,8 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BACKUP_DIR = os.path.join(ROOT, "code_backups")
 
-INCLUDE_DIRS = ("core", "ui", "data", "build")
+# P6：UI 是 Vue 工程（web/），源码在 web/src，产物在 ui/dist；两者都入档。
+INCLUDE_DIRS = ("core", "ui", "web", "data", "build")
 INCLUDE_FILES = (
     "main.py",
     "requirements.txt",
@@ -37,7 +38,8 @@ INCLUDE_FILES = (
     "启动.bat",
     "调试启动.bat",
 )
-SKIP_DIRS = {"__pycache__", "_work", "_pre_release_bak", "_stage", ".venv"}
+SKIP_DIRS = {"__pycache__", "_work", "_pre_release_bak", "_stage", ".venv",
+             "node_modules", "_preview", "_legacy"}
 
 
 # ----------------------------------------------------------------------
@@ -250,11 +252,15 @@ def main() -> int:
         for full, rel in items:
             zf.write(full, top + "/" + rel)
 
-    ui_path = os.path.join(ROOT, "ui", "rw_gui.html")
-    ui_md5 = digest(ui_path)
-    ui_bytes = os.path.getsize(ui_path)
-    with io.open(ui_path, encoding="utf-8") as fh:
-        ui_lines = sum(1 for _ in fh)
+    # P6：界面不再是单文件。这里量的是「构建产物 + 前端源码」两个数，
+    # 单看 dist 会漏掉真正被改的 web/src（dist 是构建出来的）。
+    ui_path = os.path.join(ROOT, "ui", "dist", "index.html")
+    ui_md5 = digest(ui_path) if os.path.isfile(ui_path) else "（未构建）"
+    ui_bytes = os.path.getsize(ui_path) if os.path.isfile(ui_path) else 0
+    ui_lines = 0
+    if os.path.isfile(ui_path):
+        with io.open(ui_path, encoding="utf-8") as fh:
+            ui_lines = sum(1 for _ in fh)
 
     zip_size = os.path.getsize(zip_path)
     zip_md5 = digest(zip_path)

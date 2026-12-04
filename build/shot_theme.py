@@ -22,6 +22,7 @@ sys.path.insert(0, ROOT)
 import webview  # noqa: E402
 
 from core.bridge import Api  # noqa: E402
+from core.uiload import open_ui  # noqa: E402
 
 TITLE = "RwSaveToolShot"
 OUT_DIR = SHOTS
@@ -97,10 +98,8 @@ def grab(path: str) -> bool:
 
 def main() -> int:
     api = Api()
-    with open(os.path.join(ROOT, "ui", "rw_gui.html"), encoding="utf-8") as fh:
-        html = fh.read()
-    window = webview.create_window(TITLE, html=html, js_api=api, width=1360, height=900,
-                                   x=60, y=40)
+    # P6：改走加载层（ui/dist + 本机回环），旧单文件已删除
+    window, _server = open_ui(TITLE, js_api=api, width=1360, height=900, x=60, y=40)
     api.attach(window)
     os.makedirs(OUT_DIR, exist_ok=True)
 

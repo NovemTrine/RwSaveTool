@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RwSaveTool</title>
+<script>
+/* 首屏主题引导：必须在样式表之前同步执行，否则会闪一下亮色。
+   来源优先级：URL ?theme=  →  宿主注入的 window.__RW_BOOT（可选）。
+   注意不要依赖 localStorage：回环端口每次不同，origin 随之变化，
+   上一次写下的值读不到（详见方案 §7.2）。 */
+(function () {
+  var t = '';
+  try {
+    var m = /[?&]theme=(dark|light)\b/.exec(location.search);
+    if (m) t = m[1];
+  } catch (e) { /* 极端环境下 location 不可读，忽略 */ }
+  if (!t && window.__RW_BOOT && window.__RW_BOOT.theme) t = window.__RW_BOOT.theme;
+  if (t) document.documentElement.setAttribute('data-theme', t);
+})();
+</script>
+</head>
+<body>
+<div id="app"></div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

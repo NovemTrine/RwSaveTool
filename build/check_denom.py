@@ -212,7 +212,17 @@ def main() -> int:
                   f"宽松={'SE_SAINT03' in ln} 严格={'SE_SAINT03' in sn}")
 
             # ---------- 6. 正则同源 ----------
+            # UI 迁到 Vue3 + Vite 后，这条正则从 index.html 搬进了模块
+            # `web/src/domain/completion.js`（构建产物里的标识符会被压缩改名，
+            # 所以不能去 app.js 里按名字找）。这里先看入口 HTML，再退回源文件 ——
+            # 判据本身没变：**前后端两份正则必须逐字相同**。
             front_src = re.search(r"var STRUCTURAL_STORY\s*=\s*/(.+?)/;", html)
+            if not front_src:
+                fe_src = os.path.join(ROOT, "web", "src", "domain", "completion.js")
+                if os.path.isfile(fe_src):
+                    with open(fe_src, encoding="utf-8") as fh:
+                        front_src = re.search(
+                            r"(?:var|const|let)\s+STRUCTURAL_STORY\s*=\s*/(.+?)/", fh.read())
             back_src = None
             with open(os.path.join(ROOT, "core", "regmap", "model.py"), encoding="utf-8") as fh:
                 m = re.search(r'_STRUCTURAL_STORY\s*=\s*re\.compile\(r"(.+?)"\)', fh.read())

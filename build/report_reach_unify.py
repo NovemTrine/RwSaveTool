@@ -30,6 +30,7 @@ SHOTS = os.path.join(ROOT, "build", "_shots")
 os.makedirs(SHOTS, exist_ok=True)
 sys.path.insert(0, ROOT)
 from core.bridge import Api  # noqa: E402
+from core.uiload import open_ui  # noqa: E402
 
 TITLE = "RwSaveTool 可达性对拍（P0）"
 
@@ -106,10 +107,7 @@ def main() -> int:
         cats = ["White", "Artificer", "Saint"]
 
     api = Api()
-    with open(os.path.join(ROOT, "ui", "rw_gui.html"), encoding="utf-8") as fh:
-        html = fh.read()
-    win = webview.create_window(TITLE, html=html, js_api=api,
-                               width=1180, height=860, hidden=True)
+    win, _server = open_ui(TITLE, js_api=api, width=1180, height=860, hidden=True)
     api.attach(win)
 
     out: dict = {"errors": [], "rows": [], "cats": cats}

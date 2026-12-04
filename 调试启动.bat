@@ -5,8 +5,8 @@ cd /d "%~dp0"
 title Rain World 存档分析器 - 调试模式（源码 + DevTools）
 
 echo 当前目录: %CD%
-if exist "ui\rw_gui.html" for %%F in ("ui\rw_gui.html") do echo 界面文件: ui\rw_gui.html  修改于 %%~tF  大小 %%~zF 字节
-echo 说明: 本模式直接跑源码，改完 ui/ 或 core/ 重启即可看到；
+if exist "ui\dist\index.html" for %%F in ("ui\dist\index.html") do echo 界面产物: ui\dist\index.html  修改于 %%~tF  大小 %%~zF 字节
+echo 说明: 本模式直接跑源码，改完 core/ 重启即可；改完 web/src 要先「构建并启动.bat」重新构建。
 echo       窗口内按 F12 或右键「检查」打开 DevTools 看报错。
 echo.
 

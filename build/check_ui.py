@@ -50,12 +50,35 @@ def restore_tr(snapshot: str) -> None:
         pass
 
 
+def read_ui_css() -> str:
+    """取界面样式表全文。
+
+    P6 之前是单文件（`<style>` 内嵌在 index.html）；现在 Vite 把 CSS 外链成
+    `assets/index.css`。两处都试，缺了直接报错 —— 数不到断点等于这条断言失去意义。
+    """
+    index = entry_path()
+    name = os.path.basename(index)
+    root = os.path.dirname(index)
+    try:
+        with open(index, encoding="utf-8") as fh:
+            html = fh.read()
+    except OSError:
+        html = ""
+    css = "\n".join(re.findall(r"<style[^>]*>(.*?)</style>", html, re.S))
+    if css.strip():
+        return css
+    css_path = os.path.join(root, "assets", "index.css")
+    with open(css_path, encoding="utf-8") as fh:
+        return fh.read()
+
+
 def main() -> int:
     snapshot = read_tr()
     api = Api()
 
-    # 静态检查用（数媒体查询断点），不再灌进窗口
-    html = open(entry_path(), encoding="utf-8").read()
+    # 静态检查用（数媒体查询断点），不再灌进窗口。
+    # P6：CSS 已外链成 assets/index.css，index.html 只剩挂载点 —— 直接读 CSS。
+    html = read_ui_css()
     window, _ui = open_ui("RwSaveTool UI 检查", js_api=api,
                           width=1400, height=900, hidden=True)
     api.attach(window)

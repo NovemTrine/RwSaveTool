@@ -158,15 +158,12 @@ def main() -> int:
             out["overviewUI"] = loads(js(
                 "JSON.stringify((function(){"
                 "var box=document.querySelector('.ov-box'); if(!box) return {exists:false};"
-                "var grid=document.getElementById('ov-grid'); var btn=document.getElementById('ov-toggle');"
-                "btn.click(); var collapsed=grid.classList.contains('collapsed');"
-                "btn.click(); var expanded=!grid.classList.contains('collapsed');"
+                "var grid=document.getElementById('ov-grid');"
                 "return {exists:true, cells:box.querySelectorAll('.ov-cell').length,"
                 "full:box.querySelectorAll('.ov-cell.full').length,"
                 "zero:box.querySelectorAll('.ov-cell.zero').length,"
                 "head:box.querySelector('.ov-big').textContent.trim(),"
                 "bars:box.querySelectorAll('.ov-bar>i').length,"
-                "collapsed:collapsed, expanded:expanded,"
                 "mapCells:box.querySelectorAll('.ov-cell[data-map]').length,"
                 "pickBtn:(document.getElementById('ov-pick')||{}).textContent||'',"
                 "cellsCode:[].slice.call(box.querySelectorAll('.ov-cell')).map("
@@ -180,6 +177,14 @@ def main() -> int:
             ))
             ov = (out["overviewUI"] or {}).get("ov") or {}
             ui = out["overviewUI"] or {}
+            # Vue 的 DOM 更新在微任务里：点完立刻读会拿到旧的 class。
+            # 拆成两次 evaluate_js（这也是方案 §8.3 说的"动作+查询同表达式"审计）。
+            js("document.getElementById('ov-toggle').click()")
+            time.sleep(0.3)
+            ui["collapsed"] = js("document.getElementById('ov-grid').classList.contains('collapsed')")
+            js("document.getElementById('ov-toggle').click()")
+            time.sleep(0.3)
+            ui["expanded"] = js("!document.getElementById('ov-grid').classList.contains('collapsed')")
             check("区域页有全域探索总览", ui.get("exists"))
             check("总览格子数 = 算了分母的区域数",
                   ui.get("cells") == ov.get("regions"),
@@ -210,9 +215,10 @@ def main() -> int:
                   f"added={ov.get('added')} total={ov.get('total')} touched={ov.get('touchedTotal')}")
 
             # ---- 区域选择：手动加一个没去过的区域 ----
+            js("var b=document.getElementById('ov-pick'); if(b) b.click();")
+            time.sleep(0.45)
             out["picker"] = loads(js(
                 "JSON.stringify((function(){"
-                "var b=document.getElementById('ov-pick'); if(!b) return {open:false}; b.click();"
                 "var list=document.getElementById('pick-list'); if(!list) return {open:false};"
                 "var rows=list.querySelectorAll('.pick-row');"
                 "var dis=list.querySelectorAll('input[data-pick][disabled]').length;"
@@ -237,12 +243,13 @@ def main() -> int:
             grab(os.path.join(SHOTS, "region_picker.bmp"))
 
             # 勾上 LM → 应用
+            js("(function(){var lm=document.querySelector('#pick-list input[data-pick=\"LM\"]');"
+               "if(!lm) return; lm.checked=true;"
+               "lm.dispatchEvent(new Event('change',{bubbles:true}));"
+               "document.getElementById('pick-apply').click();})()")
+            time.sleep(0.7)
             out["pickApply"] = loads(js(
                 "JSON.stringify((function(){"
-                "var lm=document.querySelector('#pick-list input[data-pick=\"LM\"]');"
-                "if(!lm) return {skip:true}; lm.checked=true;"
-                "lm.dispatchEvent(new Event('change',{bubbles:true}));"
-                "document.getElementById('pick-apply').click();"
                 "return {pick:window.__rwTest.pick(), ov:window.__rwTest.overview(),"
                 "cells:document.querySelectorAll('.ov-cell').length,"
                 "hasLM:!!document.querySelector('.ov-cell[data-map=\"LM\"]'),"
@@ -261,12 +268,14 @@ def main() -> int:
                   str((pa.get("pick") or {}).get("White")))
 
             # 取消勾选 → 恢复原状
+            js("document.getElementById('ov-pick').click()")
+            time.sleep(0.45)
+            js("(function(){var lm=document.querySelector('#pick-list input[data-pick=\"LM\"]');"
+               "if(lm){ lm.checked=false; lm.dispatchEvent(new Event('change',{bubbles:true})); }"
+               "var ap=document.getElementById('pick-apply'); if(ap) ap.click();})()")
+            time.sleep(0.7)
             out["pickClear"] = loads(js(
                 "JSON.stringify((function(){"
-                "document.getElementById('ov-pick').click();"
-                "var lm=document.querySelector('#pick-list input[data-pick=\"LM\"]');"
-                "if(lm){ lm.checked=false; lm.dispatchEvent(new Event('change',{bubbles:true})); }"
-                "document.getElementById('pick-apply').click();"
                 "return {pick:window.__rwTest.pick(), ov:window.__rwTest.overview(),"
                 "cells:document.querySelectorAll('.ov-cell').length,"
                 "hasLM:!!document.querySelector('.ov-cell[data-map=\"LM\"]')};})())"
@@ -381,10 +390,13 @@ def main() -> int:
             check("模组浮层把清单逐条画出来了（行数一致、标签一致）",
                   len(rows) == len(items) and [r.get("tag") for r in rows] == [it.get("tag") for it in items],
                   f"rows={len(rows)} items={len(items)}")
+            js("(function(){var t=window.__rwTest;"
+               "t.geoPanel(false); t.modPanel(true);})()")
+            time.sleep(0.3)
+            js("document.getElementById('geo-pal').click()")
+            time.sleep(0.3)
             check("浮层与「设置」浮层互斥（开「设置」会把模组浮层收起）",
                   js("(function(){var t=window.__rwTest;"
-                     "t.geoPanel(false); t.modPanel(true);"
-                     "document.getElementById('geo-pal').click();"
                      "var a=document.getElementById('geo-pal-pop').hidden;"
                      "var b=document.getElementById('geo-mod-pop').hidden;"
                      "t.geoPanel(false); t.modPanel(false);"
@@ -408,9 +420,10 @@ def main() -> int:
 
 
             # ---- 清单分母 = 几何图上的房间（唯一真值） ----
+            js("document.querySelector('[data-mu=\"all\"]').click()")
+            time.sleep(0.4)
             out["muAll"] = loads(js(
                 "JSON.stringify((function(){"
-                "document.querySelector('[data-mu=\"all\"]').click();"
                 "return {chips:document.querySelectorAll("
                 "  '#mu-body .mu-chip[data-focus]:not([data-focus^=\"GATE_\"])').length,"
                 "gateChips:document.querySelectorAll('#mu-body .mu-chip[data-focus^=\"GATE_\"]').length,"
@@ -504,11 +517,13 @@ def main() -> int:
                   tabs.get("counts", {}).get("seen") == tabs.get("seen"),
                   f"tab={tabs.get('counts', {}).get('seen')} svg={tabs.get('seen')}")
 
-            out["muSeen"] = loads(js(
+            js("(function(){var st=document.createElement('style');"
+               "st.id='__notrans';st.textContent='*{transition:none!important}';"
+               "document.head.appendChild(st);"
+               "document.querySelector('[data-mu=\"seen\"]').click();})()")
+            time.sleep(0.4)
+            seenPart = loads(js(
                 "JSON.stringify((function(){"
-                "var st=document.createElement('style');"
-                "st.textContent='*{transition:none!important}';document.head.appendChild(st);"
-                "document.querySelector('[data-mu=\"seen\"]').click();"
                 "var chips=document.querySelectorAll('#mu-body .mu-chip[data-focus]');"
                 "var marked=document.querySelectorAll('#mu-body .mu-chip.seen').length;"
                 "var stage=document.getElementById('geo-stage');"
@@ -517,13 +532,19 @@ def main() -> int:
                 "var op=dim.length?parseFloat(getComputedStyle(dim[0]).opacity):null;"
                 "var keep=[].slice.call(stage.querySelectorAll('.rm.seen'));"
                 "var opSeen=keep.length?parseFloat(getComputedStyle(keep[0]).opacity):null;"
-                "document.querySelector('[data-mu=\"unseen\"]').click();"
+                "return {chips:chips.length, marked:marked, filter:filter, dimOpacity:op,"
+                "seenOpacity:opSeen};})())"
+            )) or {}
+            js("document.querySelector('[data-mu=\"unseen\"]').click()")
+            time.sleep(0.4)
+            unseenPart = loads(js(
+                "JSON.stringify((function(){"
                 "var un=document.querySelectorAll('#mu-body .mu-chip[data-focus]').length;"
                 "var hint=(document.getElementById('mu-hint')||{}).textContent||'';"
-                "st.remove();"
-                "return {chips:chips.length, marked:marked, filter:filter, dimOpacity:op,"
-                "seenOpacity:opSeen, unseen:un, hint:hint};})())"
+                "var st=document.getElementById('__notrans'); if(st) st.remove();"
+                "return {unseen:un, hint:hint};})())"
             )) or {}
+            out["muSeen"] = dict(seenPart, **unseenPart)
             sw = out["muSeen"]
             check("「已探索」标签只列去过的房间，且都带标记",
                   sw.get("chips") == (tabs.get("counts") or {}).get("seen")
@@ -538,21 +559,22 @@ def main() -> int:
                   and "已探索" in (sw.get("hint") or ""), str(sw.get("hint")))
 
             # ---- 点房间号：居中放大 + 高亮（房间卡会盖在上面，验完关掉） ----
+            focusName = js(
+                "(function(){var c=document.querySelector('#mu-body .mu-chip[data-focus]');"
+                "if(!c) return ''; var n=c.getAttribute('data-focus');"
+                "var svg=document.querySelector('#geo-stage svg');"
+                "window.__fvb=svg?svg.getAttribute('viewBox'):''; c.click(); return n;})()")
+            time.sleep(0.5)
             out["focus"] = loads(js(
                 "JSON.stringify((function(){"
-                "var c=document.querySelector('#mu-body .mu-chip[data-focus]');"
-                "if(!c) return {skip:true}; var name=c.getAttribute('data-focus');"
-                "var svg=document.querySelector('#geo-stage svg');"
-                "var before=svg.getAttribute('viewBox');"
-                "var st=document.getElementById('geo-stage');"
-                "var fitW=Math.min(st.clientWidth,st.clientHeight);"
-                "c.click();"
+                "var name=%s; var svg=document.querySelector('#geo-stage svg');"
+                "var before=window.__fvb||'';"
                 "var g=null; [].forEach.call(document.querySelectorAll('#geo-stage .rm[data-room]'),"
-                "function(el){if(!g&&String(el.getAttribute('data-room')).toUpperCase()===name.toUpperCase()) g=el;});"
+                "function(el){if(!g&&String(el.getAttribute('data-room')).toUpperCase()===String(name).toUpperCase()) g=el;});"
                 "return {name:name, focused:!!(g&&g.classList.contains('focus')),"
                 "before:before, after:svg.getAttribute('viewBox'),"
                 "pct:(document.getElementById('geo-pct')||{}).textContent||'',"
-                "card:!!document.querySelector('.room-modal:not([hidden])')};})())"
+                "card:!!document.querySelector('.room-modal:not([hidden])')};})())" % json.dumps(focusName or "")
             )) or {}
             fc = out["focus"]
             check("点房间号能高亮对应房间", fc.get("focused"), str(fc)[:140])

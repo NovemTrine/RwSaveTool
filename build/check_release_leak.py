@@ -72,12 +72,22 @@ def scan_blob(name: str, data: bytes, hits: dict, weak: dict, text: bool = True)
     """一条命中就记一次（同一个文件不刷屏）。`text=False` 用严格规则（只查用户目录）。"""
     if not text:
         for rx in STRICT:
-            m = rx.search(data)
-            if not m:
+            m = None
+            for cand in rx.finditer(data):
+                frag = data[max(0, cand.start() - 30): cand.start() + 60]
+                # 二进制里的「路径」必须长在**可读上下文**里。压缩过的 onefile
+                # 会把随机字节喂成 `\\EP\3...` 这种模样（2026-12-04 撞到过一次），
+                # 判据：这一段里可打印字节占比要够高，否则当噪声丢掉。
+                printable = sum(1 for b in frag if 32 <= b < 127 or b in (9, 10, 13))
+                if len(frag) and printable / len(frag) < 0.85:
+                    continue
+                if THIRD_PARTY.search(frag) or PLACEHOLDER.search(frag):
+                    continue
+                m = cand
+                break
+            if m is None:
                 continue
             frag = data[max(0, m.start() - 30): m.start() + 60]
-            if THIRD_PARTY.search(frag) or PLACEHOLDER.search(frag):
-                continue
             hits.setdefault(name, []).append(frag.decode("utf-8", "replace").replace("\n", " "))
             break
     else:
@@ -166,8 +176,18 @@ def main(argv=None) -> int:
                                 % (meta["version"], meta["date"].replace("-", "")))
         n, hits, weak, bad = scan_zip(path)
     else:
-        base = args.target or os.path.join(
-            ROOT, "release", "RwSaveTool-v1.3.4-win64-20261203")
+        if args.target:
+            base = args.target
+        else:
+            # 默认目标跟着 VERSION 走 —— 写死版本号的结果是：新版发布后仍在扫旧包，
+            # 「全绿」变成了对上一版的历史评价（2026-12-04 就踩了一次）。
+            meta = {}
+            for line in io.open(os.path.join(ROOT, "VERSION"), encoding="utf-8"):
+                if "=" in line and not line.startswith("#"):
+                    k, v = line.split("=", 1)
+                    meta[k.strip()] = v.strip()
+            base = os.path.join(ROOT, "release", "RwSaveTool-v%s-win64-%s"
+                                % (meta["version"], meta["date"].replace("-", "")))
         n, hits, weak, bad = scan_dir(base)
 
     print("扫描 %d 个条目" % n)

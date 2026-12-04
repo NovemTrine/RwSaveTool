@@ -1,0 +1,7 @@
+# 依赖与构建中间物（产物在 ../ui/dist，那个要提交）
+node_modules/
+.vite/
+
+# 对拍用的运行时 fixture：由 dump.py / dump-save.py / dump-result.mjs 现场生成，
+# 里面有本机存档路径与用户名，不进版本库。
+test/fixtures/.cache/

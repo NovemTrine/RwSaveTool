@@ -15,15 +15,14 @@ sys.path.insert(0, ROOT)
 import webview  # noqa: E402
 
 from core.bridge import Api  # noqa: E402
+from core.uiload import open_ui  # noqa: E402
 
 
 def main() -> int:
     api = Api()
-    with open(os.path.join(ROOT, "ui", "rw_gui.html"), encoding="utf-8") as fh:
-        html = fh.read()
-
-    window = webview.create_window("RwSaveTool 冒烟测试", html=html, js_api=api,
-                                   width=1200, height=800, hidden=True)
+    # P6：界面已改为 ui/dist 经本机回环服务加载（旧单文件已删除）
+    window, _server = open_ui("RwSaveTool 冒烟测试", js_api=api,
+                              width=1200, height=800, hidden=True)
     api.attach(window)
     result: dict = {}
 

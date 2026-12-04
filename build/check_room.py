@@ -462,6 +462,12 @@ def main() -> int:
               and ds15.get("pipeDots") == 13 and ds15.get("climb") == 139,
               f"ports={ds15.get('ports')} marks={ds15.get('marks')} "
               f"dots={ds15.get('pipeDots')} climb={ds15.get('climb')}")
+        # 这一项会改 `config.ui.roomCardMarks.climb`，旧版跑完不恢复 —— 于是下一轮
+        # 开局就是「已关」，断言里的 before 变成 False（跨轮污染，2026-12-04 复现）。
+        # 先把它归位到「开」再测，测完再点回去：判据不变，但不再依赖上一轮的残留。
+        js("(function(){var b=document.getElementById('rm-climb-toggle');"
+           "if(b && !b.classList.contains('on')) b.click();})()")
+        time.sleep(0.35)
         tog = loads(js(
             "JSON.stringify((function(){var b=document.getElementById('rm-climb-toggle');"
             "if(!b) return {none:true}; var before=b.classList.contains('on'); b.click();"
@@ -472,6 +478,10 @@ def main() -> int:
               tog.get("before") is True and tog.get("after") is False
               and tog.get("shown") is False, str(tog))
         grab(os.path.join(SHOTS, "room_card_climb_off.bmp"))
+        # 点回「开」：别把开关状态留给下一轮（config 会落盘）
+        js("(function(){var b=document.getElementById('rm-climb-toggle');"
+           "if(b && !b.classList.contains('on')) b.click();})()")
+        time.sleep(0.3)
 
         # ---- 10.1 №3：图例各类**独立**开关（V1.24）----
         # 关掉「管道」：绘制要停，但图例上的计数不能消失（只是变灰）。
@@ -679,8 +689,14 @@ def main() -> int:
                 break
         if mm_room:
             js("window.__rwTest.openRoom('GW','%s');" % mm_room)
-            time.sleep(1.3)
-            mm = loads(js("JSON.stringify(window.__rwTest.roomCard())")) or {}
+            # 读卡不能只睡固定时长：这间是第一次打开，后端要现算地形（负载高时 1.3 s
+            # 不够，随后抓到的是上一间房的右栏 —— 表现为 hover=-1 那种假红）。
+            mm = {}
+            for _ in range(20):
+                time.sleep(0.35)
+                mm = loads(js("JSON.stringify(window.__rwTest.roomCard())")) or {}
+                if mm.get("room") == mm_room and mm.get("exitsCounted"):
+                    break
             mm_links = mm.get("exitLinks") or []
             bad = [i for i, v in enumerate(mm_links) if not v]
             check("层不一致的房间：对不上的行标「画布无对应格」",

@@ -1,64 +1,77 @@
-"""把 ui/rw_gui.html 里的剧情分值表导出为 data/creature_score.json。
+"""校验 data/creature_score.json（击杀分值表的**唯一真值**）。
 
-UI 内置的 <script id="creature-score" type="application/json"> 是唯一数据源
-（离线单文件也能用）；这个脚本只是把它落成一份可被外部工具读取的 JSON，
-顺带做一致性检查：存档里出现过的击杀键是否都在表里。
+v1.3.4 及之前，这张表以 `<script id="creature-score">` 的形式内嵌在单文件界面
+`ui/rw_gui.html` 里，本脚本负责把它落成 JSON。P6 之后前端拆成 Vue 模块，
+`web/src/stores/session.js` 直接 `import` 这份 JSON —— 方向反过来了：
+
+    data/creature_score.json  ──►  UI（构建时打包）
+
+所以这里不再"导出"，只做**结构与一致性校验**（改表时别把字段写坏）：
+
+    1. 顶层有 `scores`，且非空；
+    2. 每条都有 `zh` / `en` / `score`（数值）/ `confidence`；
+    3. `confidence` 只用已知取值；
+    4. 键名不重复大小写（存档里的击杀键是大小写敏感的）。
 
 用法：
-    .venv\\Scripts\\python.exe build\\sync_score.py          # 生成 JSON
-    .venv\\Scripts\\python.exe build\\sync_score.py --check  # 只校验，不写文件
+    .venv\\Scripts\\python.exe build\\sync_score.py           # 校验
+    .venv\\Scripts\\python.exe build\\sync_score.py --quiet   # 只报错
 """
 
 from __future__ import annotations
 
 import json
 import os
-import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HTML = os.path.join(ROOT, "ui", "rw_gui.html")
-OUT = os.path.join(ROOT, "data", "creature_score.json")
+SRC = os.path.join(ROOT, "data", "creature_score.json")
 
-BLOCK_RE = re.compile(
-    r'<script id="creature-score" type="application/json">(.*?)</script>', re.S
-)
-
-
-def load_from_html() -> dict:
-    with open(HTML, "r", encoding="utf-8") as fh:
-        html = fh.read()
-    m = BLOCK_RE.search(html)
-    if not m:
-        raise SystemExit("未在 ui/rw_gui.html 找到 creature-score 数据块")
-    return json.loads(m.group(1))
+KNOWN_CONF = {"wiki", "community", "datamined", "inferred", "unknown"}
 
 
 def main(argv: list[str]) -> int:
-    data = load_from_html()
+    quiet = "--quiet" in argv
+    with open(SRC, encoding="utf-8") as fh:
+        data = json.load(fh)
+
     scores = data.get("scores") or {}
-    if not scores:
-        raise SystemExit("分值表为空")
+    if not isinstance(scores, dict) or not scores:
+        raise SystemExit("分值表为空或结构不对（应为 {scores:{...}}）")
 
-    conf = {}
+    problems: list[str] = []
+    conf: dict[str, int] = {}
+    lowered: dict[str, str] = {}
+
     for key, item in scores.items():
-        conf[item.get("confidence", "unknown")] = conf.get(item.get("confidence", "unknown"), 0) + 1
+        if not isinstance(item, dict):
+            problems.append(f"{key}: 不是对象")
+            continue
+        for field in ("zh", "en", "score", "confidence"):
+            if field not in item:
+                problems.append(f"{key}: 缺 {field}")
+        if not isinstance(item.get("score"), (int, float)):
+            problems.append(f"{key}: score 不是数字（{item.get('score')!r}）")
+        c = item.get("confidence", "unknown")
+        conf[c] = conf.get(c, 0) + 1
+        if c not in KNOWN_CONF:
+            problems.append(f"{key}: 未知 confidence {c!r}")
+        low = str(key).lower()
+        if low in lowered and lowered[low] != key:
+            problems.append(f"{key}: 与 {lowered[low]} 只差大小写（存档按键名匹配，会互相覆盖）")
+        lowered[low] = key
 
-    print(f"物种 {len(scores)} 条 · 置信度分布 {conf}")
-    if "--check" in argv:
-        with open(OUT, "r", encoding="utf-8") as fh:
-            old = json.load(fh)
-        if old != data:
-            print("不一致：data/creature_score.json 需要重新生成")
-            return 1
-        print("一致")
-        return 0
+    if not quiet:
+        print(f"物种 {len(scores)} 条 · 置信度分布 {conf}")
 
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    with open(OUT, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, ensure_ascii=False, indent=2)
-        fh.write("\n")
-    print("已写入", OUT)
+    if problems:
+        print(f"FAIL：{len(problems)} 处问题")
+        for p in problems[:20]:
+            print("  -", p)
+        return 1
+
+    if not quiet:
+        print("结构 OK")
     return 0
 
 
