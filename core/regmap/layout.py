@@ -205,7 +205,8 @@ def _door_zone(rect, side, t, depth, half):
     return None
 
 
-def _relax(names, rect, springs, adjacent, opts, root, extra=None, rounds=None, doors=None):
+def _relax(names, rect, springs, adjacent, opts, root, extra=None, rounds=None, doors=None,
+           pinned=None):
     n = len(names)
     idx = {nm: i for i, nm in enumerate(names)}
     rl = [rect[nm] for nm in names]
@@ -215,6 +216,11 @@ def _relax(names, rect, springs, adjacent, opts, root, extra=None, rounds=None, 
     repel = gap * opts["repel"]
     rnd = random.Random(opts["seed"])
     jitter = [(rnd.random() - 0.5) * 1e-3 for _ in range(n)]
+
+    # 人工编辑（P1）：`pinned` 里的房间一律不动，只当锚。它们是弹簧的一端、
+    # 是分离时的"墙"、是门口清场时要绕开的固定物——三种力都不许改写它们的坐标。
+    pin = {idx[nm] for nm in (pinned or ()) if nm in idx}
+    keep = {i: (rl[i][0], rl[i][1]) for i in pin}
 
     depth = float(opts.get("door_clear", 0.0) or 0.0)
     half = float(opts.get("door_half", 0.0) or 0.0)
@@ -239,6 +245,8 @@ def _relax(names, rect, springs, adjacent, opts, root, extra=None, rounds=None, 
             zx, zy, zw, zh = z
             for k in range(n):
                 if names[k] == owner or names[k] == partner:
+                    continue
+                if k in pin:          # 已编辑的房间不许被门圈推走
                     continue
                 ox = min(zx + zw, rl[k][0] + rl[k][2]) - max(zx, rl[k][0])
                 oy = min(zy + zh, rl[k][1] + rl[k][3]) - max(zy, rl[k][1])
@@ -287,6 +295,10 @@ def _relax(names, rect, springs, adjacent, opts, root, extra=None, rounds=None, 
                         mi, mj = 0.0, 1.0
                     elif j == ri:
                         mj, mi = 1.0, 0.0
+                    elif i in pin:
+                        mi, mj = 0.0, 1.0        # 固定件不承担位移，全推给对面
+                    elif j in pin:
+                        mj, mi = 0.0, 1.0        # 同上：j 固定 → 位移全给 i
                     if nx <= ny:
                         sign = 1.0 if (axi + awi * 0.5) <= (bxj + bwj * 0.5) else -1.0
                         if abs(ox - oy) < 1e-6:
@@ -315,6 +327,10 @@ def _relax(names, rect, springs, adjacent, opts, root, extra=None, rounds=None, 
                 si, sj = 0.0, 1.0
             elif j == ri:
                 sj, si = 0.0, 1.0
+            elif i in pin:
+                si, sj = 0.0, 1.0
+            elif j in pin:
+                sj, si = 0.0, 1.0
             else:
                 si = sj = 1.0
             rl[i][0] += ex * s * si
@@ -322,13 +338,19 @@ def _relax(names, rect, springs, adjacent, opts, root, extra=None, rounds=None, 
             rl[j][0] -= ex * s * sj
             rl[j][1] -= ey * s * sj
 
+    def done():
+        """收尾：把固定件摁回原坐标（任何一轮推力都不许改它），再交回 rect。"""
+        for i, (kx, ky) in keep.items():
+            rl[i][0], rl[i][1] = kx, ky
+        return {names[i]: rl[i] for i in range(n)}
+
     if rounds is not None:          # 只做分离的收尾调用
         separate(rounds, push_extra=extra)
         for _ in range(8):
             if not _overlaps(names, rect):
                 break
             separate(80, alpha=0.9, push_extra=extra)
-        return {names[i]: rl[i] for i in range(n)}
+        return done()
 
     separate(opts["sep_iters"])
     for _ in range(opts["fit_rounds"]):
@@ -351,7 +373,7 @@ def _relax(names, rect, springs, adjacent, opts, root, extra=None, rounds=None, 
             break
         separate(80, alpha=0.9)
 
-    return {names[i]: rl[i] for i in range(n)}
+    return done()
 
 
 def _rect_gap(a, b):
@@ -599,7 +621,7 @@ def build(rooms, opts=None):
     # 跨分量之间只解决真重叠（extra=0），不能用 repel 余量——那会把同一簇里
     # 已经贴好的相邻房间又推开一圈，缝隙会从 1.2 变成 3 以上。
     if len(comps) > 1 and all_names:
-        _relax(all_names, rect, [], adjacent, o, root, extra=0.0, rounds=90)
+        _relax(all_names, rect, [], adjacent, o, root, extra=0.0, rounds=90, pinned=pin_set)
 
     # ---- 情形②：门对不齐的先挪房间（挪不动才留给绕行）----
     # 放在力学收敛之后、停车场之前：此时相对方位已经定型，只需要把最后几格补齐。

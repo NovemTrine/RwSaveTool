@@ -1153,6 +1153,91 @@
   .pick-foot span{font-size:11.5px;color:var(--dim);line-height:1.6}
   .pick-foot .btn{margin-left:auto;flex:none}
 
+  /* ---------------- 区域地图人工编辑（P2） ----------------
+     全屏盖在 `#geo-wrap` 上。房间的「不显示 / 已改 / 选中」在这里只是**样式**：
+     编辑器取图时带 `editShowAll`，所有房间都照样排进图 —— 否则勾掉一间之后它就不在
+     布局里，再也点不回来。 */
+  .map-wrap{position:relative}
+  .map-edit-btn{border-style:dashed}
+  .map-edit-btn:hover{border-style:solid;color:var(--text)}
+
+  .ed-wrap{position:absolute;inset:0;z-index:30;display:flex;flex-direction:column;gap:8px;
+    padding:10px 12px 12px;background:var(--bg);border-radius:12px}
+  .ed-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .ed-top .btn{font-size:11.5px;padding:4px 10px}
+  .ed-tag{font-size:10.5px;letter-spacing:.08em;padding:3px 8px;border-radius:6px;
+    color:#0b0d11;background:var(--accent);font-weight:700}
+  .ed-code{font-size:14px;font-weight:700;letter-spacing:.03em}
+  .ed-role{font-size:11.5px;color:var(--dim)}
+  .ed-line{width:1px;height:16px;background:var(--line);margin:0 2px}
+  .ed-grid{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--dim)}
+  .ed-grid input{width:62px;font:inherit;font-size:11.5px;padding:3px 6px;border-radius:7px;
+    border:1px solid var(--line);background:var(--panel2);color:var(--text)}
+  .ed-stat{font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums}
+  .ed-stat .warn{color:#d9863a;font-style:normal}
+
+  .ed-body{display:flex;gap:10px;flex:1 1 auto;min-height:0}
+  .ed-stage{position:relative;flex:1 1 auto;min-width:0;border:1px solid var(--line);
+    border-radius:12px;overflow:hidden;background:#05070a;user-select:none;touch-action:none;
+    cursor:default}
+  .ed-stage svg.ed-svg{position:absolute;inset:0;display:block;width:100%;height:100%}
+  .ed-stage.panning{cursor:grabbing}
+  .ed-stage .rm{cursor:move}
+  /* 选中：白描边压在透明命中区上（与「点房间号定位」同一套做法，不换填充色） */
+  .ed-stage .rm.is-sel .hit{stroke:#fff;stroke-width:2.6;stroke-opacity:.95}
+  .ed-stage .rm:hover .hit{stroke:#9fe8ef;stroke-width:1.2;stroke-opacity:.55}
+  /* 本机改过：青色细边，一眼能看出"这间不是算法摆的" */
+  .ed-stage .rm.is-edited .hit{stroke:#7fd7c4;stroke-width:1.1;stroke-opacity:.5}
+  /* 不显示：压暗 + 虚线框。仍然可拖可点（拖它就是让它回到图上） */
+  .ed-stage .rm.is-hidden{opacity:.24;transition:opacity .12s}
+  .ed-stage .rm.is-hidden .hit{stroke:#8b94a6;stroke-dasharray:5 4;stroke-width:1.2;
+    stroke-opacity:.85}
+  .ed-guide{position:absolute;background:var(--accent);pointer-events:none;z-index:5;
+    opacity:.85}
+  .ed-guide.v{top:0;bottom:0;width:1px}
+  .ed-guide.h{left:0;right:0;height:1px}
+  .ed-hold{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    text-align:center;padding:0 18px;color:#7d8f99;font-size:12.5px;letter-spacing:.03em}
+  .ed-hold.err{color:#e08a8a}
+  .ed-dragtag{position:absolute;left:10px;top:10px;z-index:6;font-size:11px;padding:3px 8px;
+    border-radius:7px;border:1px solid var(--line);color:var(--text);
+    background:color-mix(in srgb,var(--surface) 84%,transparent);
+    font-variant-numeric:tabular-nums}
+  .ed-zoom{position:absolute;right:10px;bottom:10px;z-index:6;display:flex;align-items:center;
+    gap:2px;padding:3px;border-radius:9px;border:1px solid var(--line);
+    background:color-mix(in srgb,var(--surface) 82%,transparent);
+    box-shadow:0 4px 14px rgba(0,0,0,.28)}
+  .ed-zoom button{font:inherit;font-size:12px;line-height:1;padding:5px 8px;border-radius:6px;
+    border:none;background:transparent;color:var(--muted);cursor:pointer;transition:.12s}
+  .ed-zoom button:hover{background:color-mix(in srgb,var(--accent) 18%,transparent);
+    color:var(--text)}
+  .ed-zoom span{min-width:42px;text-align:center;font-size:11px;color:var(--dim);
+    font-variant-numeric:tabular-nums}
+
+  .ed-side{width:288px;flex:none;display:flex;flex-direction:column;gap:6px;min-height:0;
+    border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:var(--surface)}
+  .ed-side-head{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--muted)}
+  .ed-side-head input{flex:1 1 auto;min-width:0;font:inherit;font-size:11px;padding:3px 7px;
+    border-radius:7px;border:1px solid var(--line);background:var(--panel2);color:var(--text)}
+  .ed-tipbar{font-size:11px;line-height:1.5;color:var(--dim)}
+  .ed-list{flex:1 1 auto;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:1px}
+  .ed-row{display:flex;align-items:center;gap:6px;padding:3px 6px;border-radius:7px;
+    font-size:11.5px;color:var(--muted);cursor:pointer;transition:background .1s}
+  .ed-row:hover{background:color-mix(in srgb,var(--text) 7%,transparent)}
+  .ed-row.on{background:var(--accent-soft);color:var(--text)}
+  .ed-row.hid{opacity:.6}
+  .ed-row input[type=checkbox]{flex:none;accent-color:var(--accent);cursor:pointer;margin:0}
+  .ed-name{flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+    letter-spacing:.02em}
+  .ed-badge{flex:none;font-size:9.5px;font-style:normal;padding:1px 4px;border-radius:4px;
+    border:1px solid color-mix(in srgb,var(--teal) 45%,var(--line));color:var(--teal)}
+  .ed-badge.hid{border-color:var(--line);color:var(--dim)}
+  .ed-empty{font-size:11.5px;color:var(--dim);padding:10px 4px;text-align:center}
+  .ed-foot{font-size:10.5px;line-height:1.55;color:var(--dim);border-top:1px solid var(--line);
+    padding-top:6px}
+  .ed-foot code{font-size:10.5px;color:var(--muted)}
+  .ed-orphan{color:#d9863a;margin-bottom:3px}
+
   @media (prefers-reduced-motion:reduce){
     *{animation:none!important;transition:none!important}
   }

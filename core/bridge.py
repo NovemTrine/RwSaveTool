@@ -141,10 +141,16 @@ _COLOR_OPTS = frozenset(("bg",))
 
 
 def _layout_opts(opts: dict | None) -> dict:
-    """布局真正用到的参数：把纯配色的键剔掉（几何结果与它们无关）。"""
+    """布局真正用到的参数：把纯配色的键剔掉（几何结果与它们无关）。
+
+    `edit` 与 `pin` 也剔掉：`edit` 只是编辑层的**指纹**（进 SVG 缓存键用），`pin` 只是
+    "取图时再钉住重排"的开关——它们都不参与算法排布，不该让基础布局重复计算。
+    `editShowAll` 同理：它只影响"隐掉的房间要不要照样排进图"，那是装配参数、已进 `flt`。
+    """
     if not isinstance(opts, dict):
         return {}
-    return {k: v for k, v in opts.items() if k not in _COLOR_OPTS}
+    return {k: v for k, v in opts.items()
+            if k not in _COLOR_OPTS and k not in ("edit", "pin", "editShowAll")}
 
 
 def _room_set_sig(code: str) -> str:
@@ -274,8 +280,27 @@ def _regmap_opts(code: str, slugcat: str, opts: dict | None) -> dict:
     if "flt" not in out:
         out["flt"] = _regmap_filters(code, slugcat)
     hid = out.pop("hide", None)
-    if isinstance(hid, (list, tuple, set)):
-        hid = sorted({str(x).strip().upper() for x in hid if str(x).strip()})
+    had_hide = isinstance(hid, (list, tuple, set))
+    names = [str(x) for x in hid] if had_hide else []
+
+    # 区域地图编辑（P0）：编辑层指纹进缓存键；它隐掉的房间并进 `hide`。
+    # `hide` 是装配期剔除（不参与布局），所以编辑里的"不显示"与界面勾选同一口径，
+    # 不会留洞、留线头。没有编辑文件时 `digest` 返回 ""，opts 与以前完全一致，
+    # 旧缓存照样命中。
+    from . import editmap as _editmap
+
+    fp = _editmap.digest(code)
+    out["edit"] = fp
+    # `editShowAll`（P2 编辑器）：把编辑层里"不显示"的房间**照样排进图**。
+    # 编辑器必须看见所有房间，否则勾掉一间之后它就再也点不回来了（它已经不在布局里）。
+    # 只在编辑器里传，正常取图不传 → 行为与 P1 完全一致。
+    show_all = bool(out.get("editShowAll"))
+    if fp and not show_all:
+        ed = _editmap.load(code, slugcat) or {}
+        names.extend(ed.get("hidden") or [])
+
+    hid = sorted({n.strip().upper() for n in names if n and n.strip()})
+    if had_hide or hid:
         # 拷一份再写：`flt` 可能是调用方传进来的字典，别就地改
         out["flt"] = dict(out["flt"], hide=hid)
         out["hideN"] = len(hid)
@@ -325,6 +350,51 @@ def _color_groups(cols: dict | None) -> list[dict]:
              "autoStruct": g.get("autoStruct") or g.get("struct") or "",
              "src": g.get("src") or ""}
             for g in ((cols or {}).get("groups") or [])]
+
+
+def _pin_map(code: str, slugcat: str, opts: dict | None) -> dict:
+    """`opts.pin` 时返回布局锚点（人工固定住的房间）；否则空。
+
+    两种取图模式：
+    * **叠加**（默认）：布局完全按算法算，再把人工坐标盖上去。快（改坐标 7 ms），
+      但被挪动的房间可能压到邻居——适合拖动过程中的即时预览。
+    * **钉住**（`opts.pin`）：把人工坐标当锚，其余房间绕开重排。慢（一次 2 s 级），
+      结果是干净排布——适合打开页面 / 保存后定稿。
+    两种模式共用同一份布局缓存吗？**不共用**：钉住模式的键带 `|pin:<指纹>` 后缀。
+    """
+    if not (isinstance(opts, dict) and opts.get("pin") and opts.get("edit")):
+        return {}
+    from . import editmap as _editmap
+
+    try:
+        return _editmap.pinned(code, slugcat or "")
+    except Exception:                  # noqa: BLE001 - 锚点坏了就退回叠加模式
+        return {}
+
+
+def _overlay_edit(code: str, slugcat: str, payload: dict, fp: str, settle: bool = False) -> dict:
+    """把人工编辑的坐标叠到一份**拷贝**上（P0）。
+
+    缓存里（`_regmap_raw` / `_regmap_cache`）存的永远是**算法原件**：编辑只改 `x / y`，
+    不动房间集、不动邻接，所以布局可以跨编辑版本复用。每次取图时再叠一层，拖动松手
+    只需重画 SVG（GW 约 70 ms），不必重排（GW 冷排约 2.3 s）。
+    没有编辑层时 `fp == ""`，原样返回，一个对象都不复制。
+    """
+    if not fp or not isinstance(payload, dict):
+        return payload
+    from . import editmap as _editmap
+
+    out = dict(payload)
+    out["nodes"] = [dict(n) for n in payload.get("nodes") or []]
+    out["stats"] = dict(payload.get("stats") or {})
+    try:
+        _editmap.apply(out, code, slugcat or "")
+        if settle:
+            # 钉住模式：锚点之外还跑一遍带弹簧的分离（打开 / 保存后用）
+            _editmap.settle(out, code, slugcat or "")
+    except Exception:              # noqa: BLE001 - 编辑层坏了也要能出图，宁可画算法版
+        pass
+    return out
 
 
 def _regmap_public(result: dict) -> dict:
@@ -731,11 +801,13 @@ class Api:
         未命中时串行计算（`_regmap_gate`），最慢的区域约 4 s。
         """
         opts = _regmap_opts(code, slugcat, opts)
+        pin = bool(_pin_map(code, slugcat, opts))      # `opts.pin`：钉住重排
         key = _regmap_layout_key(code, slugcat, opts)
+        ov = opts.get("edit") or ""
         hit = _regmap_cache.get(key)
         if hit is not None:
             _regmap_cache.move_to_end(key)
-            out = dict(hit, cached=True, ms=0)
+            out = _overlay_edit(code, slugcat, dict(hit, cached=True, ms=0), ov, settle=pin)
             out["colors"] = _decorate_colors(hit.get("colors"), opts)
             return out
 
@@ -743,7 +815,7 @@ class Api:
             hit = _regmap_cache.get(key)          # 等锁期间可能已经有人算完
             if hit is not None:
                 _regmap_cache.move_to_end(key)
-                out = dict(hit, cached=True, ms=0)
+                out = _overlay_edit(code, slugcat, dict(hit, cached=True, ms=0), ov, settle=pin)
                 out["colors"] = _decorate_colors(hit.get("colors"), opts)
                 return out
             t0 = time.time()
@@ -756,6 +828,10 @@ class Api:
                 return {"ok": False, "error": "bad_rooms", "detail": str(exc)}
             except Exception as exc:               # noqa: BLE001 - 桥接层不抛
                 return {"ok": False, "error": "layout_failed", "detail": str(exc)}
+            # 区域地图编辑（P0）：**不在这里改 result**。
+            # 布局缓存存的是算法原件（编辑只改 x/y，不影响几何结构），叠加发生在
+            # 取图那一刻（`_overlay_edit`）。这样同一份布局能给任意编辑版本复用，
+            # 拖动松手只重画 SVG，不重排。
             ms = int((time.time() - t0) * 1000)
             _regmap_raw[key] = result             # 带 room 的原件，留给高清层
             _regmap_raw.move_to_end(key)
@@ -768,7 +844,8 @@ class Api:
             _regmap_cache[key] = payload          # 缓存里存的是 **base 配色**（无覆盖）
             while len(_regmap_cache) > _REGMA_CACHE_MAX:
                 _regmap_cache.popitem(last=False)
-            return dict(payload, colors=_decorate_colors(payload.get("colors"), opts))
+            out = _overlay_edit(code, slugcat, payload, ov, settle=pin)
+            return dict(out, colors=_decorate_colors(payload.get("colors"), opts))
 
     def regmap_svg(self, code: str, slugcat: str = "", opts: dict | None = None,
                    width: int = 2400, labels: bool = False, density: int = 2,
@@ -799,6 +876,7 @@ class Api:
         # №6/№7 的筛选口径进 opts：它既要传给装配阶段，也要进缓存 key（换了来源/角色
         # 必须拿到新图，不能命中上一套房间集合拼出来的 SVG）。
         opts = _regmap_opts(code, slugcat, opts)
+        pin = _pin_map(code, slugcat, opts)
         cv = curve if isinstance(curve, dict) else {}
         av = None
         if isinstance(anno, dict):
@@ -830,6 +908,12 @@ class Api:
             raw = _regmap_raw.get(mapkey)
         else:
             res = None
+
+        # 编辑层（P0）：`_regmap_raw` 里是算法原件，拷一份再叠坐标。
+        # 原件不许改——同一份布局要给任意编辑版本复用；SVG 缓存键里带 `edit` 指纹，
+        # 所以改了坐标一定重画图，但**不会**重排。
+        if raw is not None and opts.get("edit"):
+            raw = _overlay_edit(code, slugcat, raw, opts.get("edit") or "", settle=pin)
 
         layout = None
         from_raw = False
@@ -888,11 +972,52 @@ class Api:
                    # №6/№7：筛掉了多少间、一共多少间（界面上给一句说明，不改画法）
                    "dropped": (region_meta or {}).get("dropped") or {},
                    "roomsTotal": (region_meta or {}).get("roomsTotal"),
-                   "density": density, "cached": False, "ms": 0}
+                   "density": density, "cached": False, "ms": 0,
+                   # 布局单位 → SVG 像素的系数（`s = (width-2pad)/(x1-x0)`）。
+                   # 编辑器拿它把鼠标位移换算回布局单位；只读不改，老调用方无视即可。
+                   "scale": r.get("scale") or 0}
         _regmap_svg_cache[key] = payload
         while len(_regmap_svg_cache) > _REGMA_SVG_MAX:
             _regmap_svg_cache.popitem(last=False)
         return dict(payload)
+
+    def editmap_get(self, code: str, slugcat: str = "") -> dict:
+        """编辑器的读入口（P2）：合并后的编辑数据 + 文件来源 + 房间集指纹。
+
+        与 `regmap_map` 的分工：这个只回答"人工数据是什么"，几何仍然走 `regmap_map`。
+        编辑器要两样都要（一个用来画、一个用来拖），所以是两个调用，各自吃缓存。
+        """
+        from . import editmap as _editmap
+
+        try:
+            return _editmap.doc(code, slugcat or "")
+        except Exception as exc:                   # noqa: BLE001 - 桥接层不抛
+            logger.warning("editmap_get failed: %s", exc)
+            return {"ok": False, "error": "editmap_failed", "detail": str(exc)}
+
+    def editmap_put(self, code: str, slugcat: str, payload: dict) -> dict:
+        """编辑器保存（P2）：只写**用户层**，只带改动过的房间。
+
+        不碰随包层（`data/editmaps/` 是随仓库分发的资产，要改它得走 PR）。
+        缓存不用手动清：编辑指纹会随 mtime 变，布局 / SVG 的 key 自然不同。
+        """
+        from . import editmap as _editmap
+
+        try:
+            return _editmap.save(code, payload or {}, slugcat or "")
+        except Exception as exc:                   # noqa: BLE001
+            logger.warning("editmap_put failed: %s", exc)
+            return {"ok": False, "error": "editmap_save_failed", "detail": str(exc)}
+
+    def editmap_drop(self, code: str, slugcat: str = "") -> dict:
+        """丢掉本机对这一区的全部人工编辑（回到随包层 / 算法排布）。"""
+        from . import editmap as _editmap
+
+        try:
+            return _editmap.drop(code)
+        except Exception as exc:                   # noqa: BLE001
+            logger.warning("editmap_drop failed: %s", exc)
+            return {"ok": False, "error": "editmap_drop_failed", "detail": str(exc)}
 
     def delete_region(self, code: str) -> dict:
         return region_store.delete_region(code)

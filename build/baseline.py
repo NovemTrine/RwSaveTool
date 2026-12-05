@@ -44,6 +44,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
+# 地图指纹必须反映**算法排布**，而不是本机有没有人工编辑层。
+# 不给这一行：只要 `data/editmaps/` 或 `region_data/_editmaps/` 里有一份文件，
+# `maps` / `3b` 两节就会整体变红，看上去像回归，其实是"你编辑过地图"。
+# 要验证编辑层请用 `build/check_editmap.py`（纯命令行，不开窗口）。
+os.environ["RW_EDITMAP"] = "off"
+
 import webview  # noqa: E402
 
 from core import sources  # noqa: E402

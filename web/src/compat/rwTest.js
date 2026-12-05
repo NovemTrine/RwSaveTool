@@ -20,6 +20,7 @@ import { BASE_ZH } from '../domain/names.js'
 import { useMap } from '../stores/map.js'
 import { useRoom, roomLiveBytes, roomLiveCount, roomPrefetchPending, roomCacheClearL1 } from '../stores/room.js'
 import { useGraph } from '../stores/graph.js'
+import { useEditMap } from '../stores/editmap.js'
 import { useExportTip } from '../stores/exportTip.js'
 import { roomPaletteOf, applyRoomPalette } from '../domain/roomPalette.js'
 import { badgeRadius } from '../domain/roomDraw.js'
@@ -365,6 +366,109 @@ export function installRwTest(session, config) {
   T.geoAnno = function (key, on) {
     if (window.__rwMapCtx) window.__rwMapCtx.setAnno(key, on)
     return true
+  }
+
+  /* ---------------- 区域地图人工编辑（P2） ----------------
+     这几条只驱动**数据路径**（选中 / 移动 / 显隐 / 撤销 / 保存 / 退出），
+     不模拟鼠标。鼠标手感（右键平移、6px 吸附阈值、拖动预览）由 `MapEditor` 的
+     事件层负责，靠人眼验收 —— 用合成 MouseEvent 测吸附，测到的是"事件派发对不对"，
+     不是"吸得准不准"，收益很低。 */
+  const editStore = () => useEditMap()
+
+  T.editOpen = function () {
+    return editStore().open()
+  }
+
+  T.editState = function () {
+    const e = editStore()
+    const nodes = e.nodes || []
+    return {
+      active: !!e.active,
+      code: e.code,
+      role: e.role,
+      grid: Number(e.grid) || 0,
+      scale: Number(e.scale) || 0,
+      rooms: nodes.length,
+      edited: Object.keys(e.userRooms || {}).length,
+      hidden: (e.hiddenList || []).length,
+      overlaps: Number(e.overlaps) || 0,
+      selected: e.selected || '',
+      dirty: !!e.dirty,
+      layers: e.layers || {},
+      error: e.error || '',
+      /* DOM 侧：图上真的有这么多 `<g class="rm">`，以及它们的标记 */
+      els: document.querySelectorAll('#geo-edit-stage .rm[data-room]').length,
+      elsHidden: document.querySelectorAll('#geo-edit-stage .rm.is-hidden').length,
+      elsEdited: document.querySelectorAll('#geo-edit-stage .rm.is-edited').length,
+      elsSel: document.querySelectorAll('#geo-edit-stage .rm.is-sel').length
+    }
+  }
+
+  /* 直接按布局单位落位（跳过鼠标）。吸附由界面负责，这里传的是吸附后的值。 */
+  T.editMove = function (name, x, y) {
+    return editStore().moveRoom(name, Number(x), Number(y))
+  }
+
+  T.editSelect = function (name) {
+    editStore().setSelected(name)
+    return editStore().selected
+  }
+
+  /* 单间几何（布局单位）。脚本靠它算"拖动后的应有像素位移"：
+     DOM 里的 `rect.hit.x` 是 `pad + (x - x0) * scale`，带一个整体偏移，
+     只比较**差值**才不受偏移影响 —— 所以必须知道 x 的布局值。 */
+  T.editNode = function (name) {
+    const n = editStore().nodeMap[String(name || '').toUpperCase()]
+    return n ? { name: n.name, x: n.x, y: n.y, w: n.w, h: n.h } : null
+  }
+
+  T.editToggle = function (name) {
+    return editStore().toggleHidden(name)
+  }
+
+  T.editResetRoom = function (name) {
+    return editStore().resetRoom(name)
+  }
+
+  T.editUndo = function () {
+    return editStore().undoStep()
+  }
+
+  T.editRedo = function () {
+    return editStore().redoStep()
+  }
+
+  T.editSave = function () {
+    return editStore().save()
+  }
+
+  T.editExit = function () {
+    editStore().close()
+    return true
+  }
+
+  /* 布局单位 → SVG 像素的换算是否自洽：抽两间房，比较"节点宽度 × scale"与 DOM 里
+     `<rect class="hit">` 的宽度。编辑器全靠这个系数把鼠标位移换算回布局单位，
+     一旦 `build_svg` 的 pad/scale 公式改了而这里没跟着改，拖动会整体偏移。 */
+  T.editScaleProbe = function () {
+    const e = editStore()
+    const out = { ok: false, scale: Number(e.scale) || 0, rows: [] }
+    if (!out.scale) return out
+    const names = (e.nodes || []).slice(0, 4)
+    names.forEach((n) => {
+      const g = document.querySelector('#geo-edit-stage .rm[data-room="' + n.name + '"]')
+      const r = g && g.querySelector('rect.hit')
+      if (!r) return
+      const w = Number(r.getAttribute('width'))
+      const h = Number(r.getAttribute('height'))
+      out.rows.push({
+        name: n.name,
+        dw: Math.abs(w - n.w * out.scale),
+        dh: Math.abs(h - n.h * out.scale)
+      })
+    })
+    out.ok = out.rows.length > 0 && out.rows.every((x) => x.dw < 0.6 && x.dh < 0.6)
+    return out
   }
 
   T.modPanel = function (on) {

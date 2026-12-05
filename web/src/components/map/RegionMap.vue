@@ -18,6 +18,7 @@ import { useGraph } from '../../stores/graph.js'
 import { useUi } from '../../stores/ui.js'
 import { useExportTip } from '../../stores/exportTip.js'
 import { useConfig } from '../../stores/config.js'
+import { useEditMap } from '../../stores/editmap.js'
 import { paletteOf, RG_ITEMS } from '../../domain/mapPalette.js'
 import { svgTextFor, pngFromSvg, blobToDataUrl, mapBaseName } from '../../domain/mapExport.js'
 import { modDirs, exportBytes } from '../../api/regmap.js'
@@ -27,6 +28,7 @@ import MapSide from './MapSide.vue'
 import MapSrcBar from './MapSrcBar.vue'
 import MapPalette from './MapPalette.vue'
 import MapModPop from './MapModPop.vue'
+import MapEditor from './MapEditor.vue'
 
 const map = useMap()
 const room = useRoom()
@@ -34,6 +36,7 @@ const graph = useGraph()
 const ui = useUi()
 const tip = useExportTip()
 const config = useConfig()
+const edit = useEditMap()
 
 const wrap = ref(null)
 const stageRef = ref(null)
@@ -129,6 +132,15 @@ function openGraph() {
   /* 复用同一个 #modal：旧实现也是 openModal(..., full) 换内容，关掉拓扑后
      「← 地图」再 openMap 回来。 */
   graph.openRegion(map.code)
+}
+
+/* ---------------- 人工编辑（P2） ---------------- */
+
+async function openEditor() {
+  palOpen.value = false
+  modOpen.value = false
+  const ok = await edit.open()
+  if (!ok && edit.error) ui.showToast(edit.error)
 }
 
 /* ---------------- 导出 PNG ---------------- */
@@ -285,6 +297,7 @@ watch(() => map.svgSeq, () => nextTick(publishCtx))
           @click="map.setUnreach(!map.mapUnreach)"
         >不可达房间显示</button>
         <button class="btn ghost" id="geo-pal" type="button" title="本区的颜色、连线、杆子、引擎" @click="togglePal">设置</button><button class="btn ghost" id="geo-open-mod" type="button" title="在资源管理器打开这张图所属模组的根目录（一个模组可能含多个区域）" @click="toggleMod">打开模组文件夹</button>
+        <button class="btn ghost map-edit-btn" id="geo-edit-open" type="button" title="人工排布这张图：拖动房间、勾掉不显示的房间；改动即时存到本机" @click="openEditor">编辑地图</button>
         <button class="btn ghost" id="geo-exp-png" type="button" title="导出 2× PNG（同一份 SVG 光栅化，像素封顶 24 MP），弹出另存为让你选位置" @click="exportPng(2)">导出 PNG</button>
         <span class="map-hint" id="geo-meta">{{ map.busyNote || (map.loading && !map.svg ? '正在算布局…' : (map.error || map.meta)) }}</span>
       </div>
@@ -311,5 +324,9 @@ watch(() => map.svgSeq, () => nextTick(publishCtx))
     </div>
 
     <MapSide :revision="map.rev" @focus="focusRoom" @room="onStageClickRoom" />
+
+    <!-- 编辑器全屏盖在地图上。用 v-if 而不是 v-show：它的 SVG 与状态只在编辑时有意义，
+         常驻会让每次地图重取都多一份 300 KB 的字符串挂在内存里。 -->
+    <MapEditor v-if="edit.active" @close="() => {}" />
   </div>
 </template>
