@@ -21,6 +21,7 @@ import { useEditMap } from '../../stores/editmap.js'
 import { useMap } from '../../stores/map.js'
 import { useSession } from '../../stores/session.js'
 import { useUi } from '../../stores/ui.js'
+import { ctrlPoints, cubicD } from '../../domain/linkGeom.js'
 import MapSrcBar from './MapSrcBar.vue'
 
 const emit = defineEmits(['close'])
@@ -34,6 +35,9 @@ const stage = ref(null)
 const svgHost = ref(null)
 const query = ref('')
 const gridInput = ref(1)
+/* 网格只进会话：它是"看一眼尺度"的辅助，不是区域数据的一部分，
+   所以不写 `config.ui`（`grid` 步长才落盘）。 */
+const showGrid = ref(true)
 
 /* ---- 非响应式的手感状态（每次 mousemove 都写，别让它进响应式系统） ---- */
 let svgEl = null
@@ -43,14 +47,56 @@ let baseW = 0
 let vb = { x: 0, y: 0, w: 1, h: 1 }
 let pan = null
 let drag = null
+let marq = null
 let roomEls = new Map()
-
-const guides = ref([])
+/* 拖动中的目标位置（布局单位）：`房号 → {x, y}`。
+   连线 / 门点都要按它算偏移，所以单间与批量共用同一张表。 */
+let dragPos = new Map()
+/* 房号 → 与它相连的连线元素（拖动时要重算这些 path 的 `d`）。
+   每条边可能被切成多段（室内/室外），所以是数组；`primary` 是带端点的第一段。 */
+let linkIndex = new Map()
 const pctText = ref('100%')
 const dragging = ref('')
 
 const SNAP_PX = 6
 const DRAG_MIN = 3
+
+/* ---- 功能区（B2）：左缘竖排工具条 ---- */
+const TOOLS = [
+  { id: 'move', key: 'V', label: '移动', hint: '左键选房间并拖动摆位（V）' },
+  { id: 'marquee', key: 'M', label: '选框', hint: '框选房间（M）· 相交即选中 · Shift 追加 / Alt 减选' },
+  { id: 'text', key: 'T', label: '文本框', hint: '文本框与地名（P3，尚未开放）', soon: true },
+  { id: 'hand', key: 'H', label: '抓手', hint: '左键拖动画布（H）· 右键随时都能平移' }
+]
+/* 工具状态在 store 里（`ed.tool`）：回归脚本要同步读它，读 DOM class 会慢一帧。 */
+const tool = computed(() => ed.tool)
+/* 「框选手感」：框完一次，下一次左键落在**选区矩形内**就当拖动（不用先点房间）；
+   落到框外则退回框选。Esc / 切工具 / 选区清空都会把它放下。 */
+const armed = ref(false)
+
+/* 六向对齐（批量操作条用）。`label` 是按钮上的字，`hint` 是 title —— 
+   三个"中"必须靠 title 分清，所以别省。 */
+const ALIGN = [
+  { id: 'left', label: '左', hint: '左对齐（贴选区包围盒左边）' },
+  { id: 'hcenter', label: '中', hint: '水平居中' },
+  { id: 'right', label: '右', hint: '右对齐' },
+  { id: 'top', label: '上', hint: '顶对齐' },
+  { id: 'vcenter', label: '中', hint: '垂直居中' },
+  { id: 'bottom', label: '下', hint: '底对齐' }
+]
+const toolHint = computed(() => {
+  const t = TOOLS.find((x) => x.id === tool.value)
+  return (t && t.hint) || ''
+})
+
+function pickTool(id) {
+  const t = TOOLS.find((x) => x.id === id)
+  if (!t || t.soon) return false
+  if (!ed.setTool(id)) return false
+  if (id !== 'marquee' && marq) endMarquee()
+  if (id !== 'marquee') { armed.value = false; syncArm() }
+  return true
+}
 
 const roleName = computed(() => {
   const list = (session && session.campaigns) || []
@@ -72,11 +118,20 @@ const rows = computed(() => {
   return out
 })
 
+const selText = computed(() => (ed.selCount > 1 ? '已选 ' + ed.selCount + ' 间' : ''))
+
+/* 门**不能**隐藏：后端 `model.py` 的第四类筛选写明"门不参与"——
+   藏掉它「大门 N 座」就对不上了。所以界面上直接禁掉，别给一个点了没反应的勾。 */
+function isGate(nm) {
+  return String(nm || '').toUpperCase().indexOf('GATE_') === 0
+}
+
 const hintText = computed(() => {
   if (ed.error) return ed.error.split('\n')[0]
   if (ed.loading) return '正在算布局…'
   if (ed.busy) return ed.busy
-  return '左键选房间并拖动摆位 · 右键拖动画布 · 滚轮缩放 · 双击空白复原'
+  if (armed.value) return '框选完成：框内左键可整组拖动，点框外重新框选（Esc 取消）'
+  return toolHint.value
 })
 
 /* ---------------- 视图（viewBox / 缩放 / 平移） ---------------- */
@@ -98,6 +153,330 @@ function applyVB() {
   svgEl.setAttribute('viewBox',
     vb.x.toFixed(2) + ' ' + vb.y.toFixed(2) + ' ' + vb.w.toFixed(2) + ' ' + vb.h.toFixed(2))
   if (baseW) pctText.value = Math.round(baseW / vb.w * 100) + '%'
+  syncGrid()
+}
+
+/* ---------------- SVG 覆盖层：网格 + 参考线 ----------------
+ *
+ * 这两样都画进 SVG（用户坐标系），不用 HTML 覆盖层了。
+ * 原来错位的根因：`.ed-stage` 有 1px 边框，SVG 是 `inset:0` 只占**内边距盒**，
+ * 而覆盖层换算用的是 `getBoundingClientRect()` 的**边框盒**宽 → 0.25% 比例误差
+ * 随坐标放大（右缘约 6px），再加 left 的 1px 偏移与"1px 线左边缘当中心"的 0.5px。
+ * 画进 SVG 之后位置只有一条式子：`pad + (layout - origin) * scale`，没有像素反推。
+ */
+const SVGNS = 'http://www.w3.org/2000/svg'
+let ov = null
+
+function svgX(v) { return ed.pad + (v - (ed.origin[0] || 0)) * ed.scale }
+function svgY(v) { return ed.pad + (v - (ed.origin[1] || 0)) * ed.scale }
+/* 屏幕 1px = 多少 SVG 单位。线宽、虚线周期、网格分级都要按它换算，
+   否则放大后格子糊、缩小后网格变成一块灰。 */
+function screenPerSvg() {
+  const s = stageSize()
+  return vb.w / Math.max(1e-9, s.w)
+}
+
+function buildOverlay() {
+  if (!svgEl) return
+  svgEl.querySelectorAll('.ed-overlay, .ed-guides').forEach((el) => el.remove())
+  const defs = document.createElementNS(SVGNS, 'defs')
+  const mkPat = (id, cls) => {
+    const p = document.createElementNS(SVGNS, 'pattern')
+    p.setAttribute('id', id)
+    p.setAttribute('patternUnits', 'userSpaceOnUse')
+    const path = document.createElementNS(SVGNS, 'path')
+    path.setAttribute('class', 'ed-gridline ' + cls)
+    path.setAttribute('fill', 'none')
+    p.appendChild(path)
+    defs.appendChild(p)
+    return { p, path }
+  }
+  const fine = mkPat('ed-grid-f', 'fine')
+  const bold = mkPat('ed-grid-b', 'bold')
+
+  const root = document.createElementNS(SVGNS, 'g')
+  root.setAttribute('class', 'ed-overlay')
+  root.setAttribute('pointer-events', 'none')
+  const mkRect = (fill) => {
+    const r = document.createElementNS(SVGNS, 'rect')
+    r.setAttribute('fill', fill)
+    r.setAttribute('x', '-20000')
+    r.setAttribute('y', '-20000')
+    r.setAttribute('width', '40000')
+    r.setAttribute('height', '40000')
+    return r
+  }
+  root.appendChild(mkRect('url(#ed-grid-f)'))
+  root.appendChild(mkRect('url(#ed-grid-b)'))
+
+  const gl = document.createElementNS(SVGNS, 'g')
+  gl.setAttribute('class', 'ed-guides')
+  gl.setAttribute('pointer-events', 'none')
+  /* 框选之后保留的"可拖动区域"：虚线框，纯提示（`pointer-events:none`）。
+     它的几何由 `syncArm()` 按**当前选区包围盒**现算，所以拖动后自动跟着走。 */
+  const armRect = document.createElementNS(SVGNS, 'rect')
+  armRect.setAttribute('class', 'ed-arm')
+  armRect.setAttribute('display', 'none')
+  gl.appendChild(armRect)
+  const mkLine = () => {
+    const l = document.createElementNS(SVGNS, 'line')
+    l.setAttribute('class', 'ed-guide')
+    l.setAttribute('display', 'none')
+    gl.appendChild(l)
+    return l
+  }
+  const vLine = mkLine()
+  const hLine = mkLine()
+
+  svgEl.insertBefore(defs, svgEl.firstChild)
+  /* 网格压在房间下面、参考线在最上层：背景 rect 是 svg 的第一个 rect。 */
+  const bg = svgEl.querySelector('rect')
+  if (bg && bg.parentNode === svgEl) bg.insertAdjacentElement('afterend', root)
+  else svgEl.insertBefore(root, svgEl.firstChild)
+  svgEl.appendChild(gl)
+
+  ov = { root, fine, bold, vLine, hLine, armRect }
+  syncGrid()
+  syncArm()
+}
+
+/* 选区包围盒（SVG 坐标）。没有选区或没在"框选后拖动"状态时返回 null。
+ *
+ * 取位置时**先看 `dragPos`**（拖动中的目标位置），再退回 `nodeMap`（已落盘的）。
+ * 只读 `nodeMap` 的话拖动过程中框会留在原地 —— 房间跟着 `<g transform>` 走了，
+ * 框的几何却还是松手前的旧值（拖动只用 transform，不动 nodeMap，这是刻意的）。
+ * `dragPos` 是同一张"房号 → 目标位置"表，连线 / 门点都按它算，框也照抄。 */
+function selBoxSvg() {
+  if (!ed.selection.length || !ed.scale) return null
+  let x0 = Infinity
+  let y0 = Infinity
+  let x1 = -Infinity
+  let y1 = -Infinity
+  ed.selection.forEach((nm) => {
+    const n = ed.nodeMap[nm]
+    if (!n) return
+    const p = dragPos.get(nm) || dragPos.get(String(nm).toUpperCase()) || n
+    x0 = Math.min(x0, p.x)
+    y0 = Math.min(y0, p.y)
+    x1 = Math.max(x1, p.x + n.w)
+    y1 = Math.max(y1, p.y + n.h)
+  })
+  if (!Number.isFinite(x0)) return null
+  return { x: svgX(x0), y: svgY(y0), w: (x1 - x0) * ed.scale, h: (y1 - y0) * ed.scale }
+}
+
+/* 框选完把"下一次拖动"的手臂举起来：框内左键 = 继续整组拖动，框外 = 重新框选。 */
+function syncArm() {
+  if (!ov || !ov.armRect) return
+  const b = armed.value ? selBoxSvg() : null
+  if (!b) { ov.armRect.setAttribute('display', 'none'); return }
+  const pad = 3
+  ov.armRect.setAttribute('display', '')
+  ov.armRect.setAttribute('x', (b.x - pad).toFixed(2))
+  ov.armRect.setAttribute('y', (b.y - pad).toFixed(2))
+  ov.armRect.setAttribute('width', (b.w + pad * 2).toFixed(2))
+  ov.armRect.setAttribute('height', (b.h + pad * 2).toFixed(2))
+}
+
+function syncGrid() {
+  if (!ov || !ed.scale) return
+  if (!showGrid.value) { ov.root.style.display = 'none'; return }
+  const grid = Number(ed.grid) > 0 ? Number(ed.grid) : 1
+  const step = grid * ed.scale            // 1 格 = ? SVG 单位
+  const k = screenPerSvg()                // 屏幕 1px = ? SVG 单位
+  const stepPx = step / Math.max(1e-9, k) // 1 格 = ? 屏幕像素
+  const boldPx = stepPx * 10
+  if (boldPx < 4) { ov.root.style.display = 'none'; return }   // 连 10 格都挤不下，整层关掉
+  ov.root.style.display = ''
+
+  /* 分级按**屏幕间距**：≥9px 每格一条，4–9px 每 5 格，<4px 只剩 10 格的粗线。 */
+  const n = stepPx >= 9 ? 1 : 5
+  const fineOn = stepPx >= 4
+  ov.fine.p.style.display = fineOn ? '' : 'none'
+
+  /* 原点必须落在**布局坐标 0**（与 `snapToGrid` 的 `round(x/g)*g` 同源），
+     否则格线和吸附点会差半格 —— 那种错位看起来像"吸附不准"，其实很挫。 */
+  const x0 = ed.pad - (ed.origin[0] || 0) * ed.scale
+  const y0 = ed.pad - (ed.origin[1] || 0) * ed.scale
+  const put = (node, span, wPx) => {
+    node.p.setAttribute('x', x0.toFixed(2))
+    node.p.setAttribute('y', y0.toFixed(2))
+    node.p.setAttribute('width', span.toFixed(2))
+    node.p.setAttribute('height', span.toFixed(2))
+    node.path.setAttribute('stroke-width', (wPx * k).toFixed(3))
+    node.path.setAttribute('d', 'M' + span.toFixed(2) + ' 0L0 0L0 ' + span.toFixed(2))
+  }
+  put(ov.fine, step * n, 0.6)
+  put(ov.bold, step * 10, 1.2)
+}
+
+/* 参考线：黄虚线。虚线周期按**屏幕像素**换算（6/4），所以任何缩放下看起来都一样密；
+   也正因为如此，它不会在缩小时退化成"一串点"——真退化的话（线段本身短于 24px）
+   才改实线，这条分支留在这里防以后改成"只画两房之间"。 */
+function setGuides(bx, by) {
+  if (!ov) return
+  const k = screenPerSvg()
+  const dash = (6 * k).toFixed(2) + ' ' + (4 * k).toFixed(2)
+  const put = (ln, vertical, at) => {
+    if (!at && at !== 0) { ln.setAttribute('display', 'none'); return }
+    ln.removeAttribute('display')
+    ln.setAttribute('stroke-dasharray', dash)
+    ln.setAttribute('stroke-width', (1.2 * k).toFixed(2))
+    if (vertical) {
+      const x = svgX(at).toFixed(2)
+      ln.setAttribute('x1', x)
+      ln.setAttribute('x2', x)
+      ln.setAttribute('y1', '-20000')
+      ln.setAttribute('y2', '20000')
+    } else {
+      const y = svgY(at).toFixed(2)
+      ln.setAttribute('y1', y)
+      ln.setAttribute('y2', y)
+      ln.setAttribute('x1', '-20000')
+      ln.setAttribute('x2', '20000')
+    }
+  }
+  put(ov.vLine, true, bx ? bx.at : null)
+  put(ov.hLine, false, by ? by.at : null)
+}
+
+/* ---------------- 拖动时的连线预览 ----------------
+ *
+ * 后端重画一次 70–110 ms（布局缓存命中），拖动中每帧都请求会掉帧。
+ * 但"房间动、线不动"看起来像线断了，所以拖动中前端自己重算相连的那几条（§B1.4）。
+ * 公式在 `domain/linkGeom.js`，与 `svg.py` 的 `_ctrl_points` / `_cubic_d` 逐行对应，
+ * 由 `web/test/parity/link.test.mjs` 守着（fixture 是后端函数自己算的）。
+ *
+ * 切段（室内/室外）不重算：拖动是瞬态，把该边的所有段合成"第一段显示整条、其余隐藏"，
+ * 松手后端重画就恢复正确切段。代价是室内段的半透明在拖动中不体现。
+ */
+let touched = new Set()
+
+/* 门点（管道口那些小方块）画在独立的 `<g class="doors">` 里，压在连线与房间之上，
+   不是 `.rm` 的子节点 —— 所以 `translate` 房间分组时它不会跟着动。
+   以前拖动后"管道口留在原地"就是这个原因。这里按 `data-door` 建索引，拖动时同步位移。 */
+let doorIndex = new Map()
+let doorsTouched = new Set()
+
+function buildDoorIndex() {
+  doorIndex = new Map()
+  doorsTouched = new Set()
+  if (!svgEl) return
+  svgEl.querySelectorAll('rect[data-door]').forEach((el) => {
+    const nm = String(el.getAttribute('data-door') || '').toUpperCase()
+    if (!nm) return
+    let arr = doorIndex.get(nm)
+    if (!arr) { arr = []; doorIndex.set(nm, arr) }
+    arr.push({
+      el,
+      x0: Number(el.getAttribute('x')) || 0,
+      y0: Number(el.getAttribute('y')) || 0
+    })
+  })
+}
+
+function updateDoors(name) {
+  const key = String(name).toUpperCase()
+  const list = doorIndex.get(key)
+  if (!list || !list.length) return
+  const dxy = dxyOf(key)
+  if (!dxy[0] && !dxy[1]) return
+  list.forEach((d) => {
+    d.el.setAttribute('x', (d.x0 + dxy[0]).toFixed(2))
+    d.el.setAttribute('y', (d.y0 + dxy[1]).toFixed(2))
+    doorsTouched.add(d)
+  })
+}
+
+function restoreDoors() {
+  doorsTouched.forEach((d) => {
+    d.el.setAttribute('x', d.x0.toFixed(2))
+    d.el.setAttribute('y', d.y0.toFixed(2))
+  })
+  doorsTouched = new Set()
+}
+
+function buildLinkIndex() {
+  linkIndex = new Map()
+  touched = new Set()
+  if (!svgEl) return
+  const paths = svgEl.querySelectorAll('path.ln[data-a]')
+  for (let i = 0; i < paths.length; i++) {
+    const el = paths[i]
+    const a = String(el.getAttribute('data-a') || '').toUpperCase()
+    const b = String(el.getAttribute('data-b') || '').toUpperCase()
+    if (!a || !b) continue
+    const key = a + '|' + b
+    const add = (nm) => {
+      let rec = linkIndex.get(nm)
+      if (!rec) { rec = new Map(); linkIndex.set(nm, rec) }
+      let g = rec.get(key)
+      if (!g) {
+        g = { a, b, primary: null, extras: [], pa: null, pb: null, d0: '', op0: null }
+        rec.set(key, g)
+      }
+      const ends = el.getAttribute('data-pa')
+      if (ends && !g.primary) {
+        g.primary = el
+        g.pa = String(el.getAttribute('data-pa')).split(',').map(Number)
+        g.pb = String(el.getAttribute('data-pb')).split(',').map(Number)
+        g.d0 = el.getAttribute('d') || ''
+        g.op0 = el.getAttribute('display')
+      } else if (el !== g.primary) {
+        g.extras.push(el)
+      }
+    }
+    add(a)
+    add(b)
+  }
+}
+
+/* 拖动中的位移（SVG 像素）：只认 `dragPos`，不再由调用方传坐标 ——
+   批量拖动时一条边的两端可能都在动，靠参数传单侧会算错。 */
+function dxyOf(nm) {
+  const n = ed.nodeMap[String(nm).toUpperCase()]
+  const p = dragPos.get(String(nm).toUpperCase())
+  if (!n || !p) return [0, 0]
+  return [(p.x - n.x) * ed.scale, (p.y - n.y) * ed.scale]
+}
+
+function rectOf(nm) {
+  const key = String(nm).toUpperCase()
+  const n = ed.nodeMap[key]
+  if (!n) return null
+  const p = dragPos.get(key) || n
+  return [svgX(p.x), svgY(p.y), n.w * ed.scale, n.h * ed.scale]
+}
+
+function updateLinks(name) {
+  if (!ed.scale) return
+  const key = String(name).toUpperCase()
+  const rec = linkIndex.get(key)
+  if (!rec) return
+  rec.forEach((g) => {
+    if (!g.primary) return
+    const da = dxyOf(g.a)
+    const db = dxyOf(g.b)
+    const pa = [g.pa[0] + da[0], g.pa[1] + da[1]]
+    const pb = [g.pb[0] + db[0], g.pb[1] + db[1]]
+    const ra = rectOf(g.a)
+    const rb = rectOf(g.b)
+    if (!ra || !rb) return
+    g.primary.setAttribute('d', cubicD(ctrlPoints(pa, pb, ra, rb, ed.curve, ed.scale)))
+    g.extras.forEach((e) => e.setAttribute('display', 'none'))
+    touched.add(g)
+  })
+}
+
+function restoreLinks() {
+  touched.forEach((g) => {
+    if (!g.primary) return
+    if (g.d0) g.primary.setAttribute('d', g.d0)
+    if (g.op0 === null) g.primary.removeAttribute('display')
+    else g.primary.setAttribute('display', g.op0)
+    g.extras.forEach((e) => e.removeAttribute('display'))
+  })
+  touched = new Set()
 }
 
 function fit() {
@@ -147,11 +526,13 @@ function focusRoom(name) {
 function paintMarks() {
   if (!svgEl) return
   const hid = ed.hiddenSet
+  const sel = ed.selSet
   roomEls.forEach((g, nm) => {
     g.classList.toggle('is-hidden', !!hid[nm])
     g.classList.toggle('is-edited', !!ed.userRooms[nm])
-    g.classList.toggle('is-sel', nm === ed.selected)
+    g.classList.toggle('is-sel', !!sel[nm])
   })
+  syncArm()
 }
 
 function adoptSvg(keep) {
@@ -160,6 +541,9 @@ function adoptSvg(keep) {
   if (!el) return
   el.classList.add('ed-svg')
   svgEl = el
+  /* 新图已把旧 DOM 整个换掉（拖动残留的 `transform` 随之消失），
+     拖动位移表也要作废 —— 否则虚线框会拿上一次拖动的偏移去算 `nodeMap` 里的新坐标。 */
+  dragPos = new Map()
   W = ed.w || Number(el.getAttribute('data-w')) || 1
   H = ed.h || Number(el.getAttribute('data-h')) || 1
   roomEls = new Map()
@@ -170,6 +554,10 @@ function adoptSvg(keep) {
   if (keep && baseW) applyVB()
   else fit()
   paintMarks()
+  /* 换了一张新 SVG：覆盖层与索引都跟着重建（旧 DOM 已随 v-html 消失）。 */
+  buildOverlay()
+  buildLinkIndex()
+  buildDoorIndex()
 }
 
 watch(() => ed.seq, async () => {
@@ -177,7 +565,8 @@ watch(() => ed.seq, async () => {
   adoptSvg(ed.keepView)
 })
 
-watch(() => [ed.selected, ed.hiddenList, ed.userRooms], () => {
+watch(() => [ed.selected, ed.selection, ed.hiddenList, ed.userRooms], () => {
+  if (armed.value && !ed.selection.length) armed.value = false
   paintMarks()
 })
 
@@ -190,7 +579,10 @@ watch(() => ed.active, async (on) => {
 
 watch(() => ed.grid, (v) => {
   if (Number(v) > 0) gridInput.value = Number(v)
+  syncGrid()
 }, { immediate: true })
+
+watch(showGrid, () => syncGrid())
 
 /* 编辑器里的「来源条」仍是 `map` 的那一份：切来源会重建房间集并重取普通地图。
    这里跟着重取一次自己的图，否则会出现「来源条变了、编辑器还是旧房间集」。 */
@@ -206,18 +598,23 @@ watch(() => map.svgSeq, () => {
 
 /* ---------------- 吸附 ---------------- */
 
-/* 返回 { x, y, guides } —— 坐标是**布局单位**的左上角。 */
-function snap(name, x, y, w, h) {
+/* 返回 { x, y, bx, by } —— 坐标是**布局单位**的左上角。
+ * `skip` 是要排除的房号集合：单间拖动时是被拖的那间，批量拖动时是**整个选区**
+ * （否则组内邻居会互相吸，一松手就粘成一堆）。
+ * `w / h` 传的也是被对齐的那块**包围盒**的宽高 —— 批量拖动吸的是选区包围盒，
+ * 不是某一间房的边。 */
+function snap(skip, x, y, w, h) {
   const tol = SNAP_PX * layoutPerScreen()
   const g = Number(ed.grid) > 0 ? Number(ed.grid) : 0
   const selfX = [x, x + w / 2, x + w]
   const selfY = [y, y + h / 2, y + h]
+  const skipSet = skip || null
 
   let bx = null       /* { d, at } */
   let by = null
   for (let i = 0; i < ed.nodes.length; i++) {
     const o = ed.nodes[i]
-    if (o.name === name) continue
+    if (skipSet && skipSet[o.name]) continue
     const ox = [o.x, o.x + o.w / 2, o.x + o.w]
     const oy = [o.y, o.y + o.h / 2, o.y + o.h]
     for (let a = 0; a < selfX.length; a++) {
@@ -253,13 +650,9 @@ function snap(name, x, y, w, h) {
   const nx = x + (cx ? cx.d : 0)
   const ny = y + (cy ? cy.d : 0)
 
-  const out = []
-  const s = stageSize()
-  const toScreenX = (v) => ((v * ed.scale) - vb.x) / vb.w * s.w
-  const toScreenY = (v) => ((v * ed.scale) - vb.y) / vb.h * s.h
-  if (bx) out.push({ v: true, x: toScreenX(bx.at) })
-  if (by) out.push({ v: false, y: toScreenY(by.at) })
-  return { x: nx, y: ny, guides: out }
+  /* 参考线只回**布局单位**的目标坐标，屏幕换算交给 `setGuides`（画进 SVG）。
+     以前这里做了一次 `getBoundingClientRect()` 反推，正是错位的来源。 */
+  return { x: nx, y: ny, bx: bx || null, by: by || null }
 }
 
 /* ---------------- 鼠标 ---------------- */
@@ -282,9 +675,137 @@ function roomAt(target) {
   return ''
 }
 
+/* ---------------- 选区 / 拖动（B2：工具 + 多选） ---------------- */
+
+function dragSet(names) {
+  const s = {}
+  ;(names || []).forEach((n) => { s[n] = true })
+  return s
+}
+
+/* client → SVG 用户坐标。viewBox 的宽高比**始终**等于舞台宽高比
+   （`fit()` 与 `zoomAt()` 都按 stage 的 s.h/s.w 算），所以线性映射就够，
+   不需要 `getScreenCTM()`，也不碰 CSS 变换。 */
+function svgPoint(ev) {
+  const r = svgEl.getBoundingClientRect()
+  const kx = r.width ? (ev.clientX - r.left) / r.width : 0
+  const ky = r.height ? (ev.clientY - r.top) / r.height : 0
+  return { x: vb.x + kx * vb.w, y: vb.y + ky * vb.h }
+}
+
+function startMarquee(ev, mode) {
+  const p = svgPoint(ev)
+  const el = document.createElementNS(SVGNS, 'rect')
+  el.setAttribute('class', 'ed-marquee')
+  el.setAttribute('x', p.x.toFixed(2))
+  el.setAttribute('y', p.y.toFixed(2))
+  el.setAttribute('width', '0')
+  el.setAttribute('height', '0')
+  /* 挂在 SVG 最后，压在所有房间与连线上；换图时随旧 DOM 一起消失 */
+  svgEl.appendChild(el)
+  marq = { x0: p.x, y0: p.y, el, mode: mode || '' }
+}
+
+function moveMarquee(ev) {
+  if (!marq) return
+  const p = svgPoint(ev)
+  const x = Math.min(marq.x0, p.x)
+  const y = Math.min(marq.y0, p.y)
+  marq.el.setAttribute('x', x.toFixed(2))
+  marq.el.setAttribute('y', y.toFixed(2))
+  marq.el.setAttribute('width', Math.abs(p.x - marq.x0).toFixed(2))
+  marq.el.setAttribute('height', Math.abs(p.y - marq.y0).toFixed(2))
+}
+
+/* 松手结算：**相交即选中**（严格不等，擦边 0 面积不算）。
+   返回命中的房号，给回归脚本读。 */
+function endMarquee() {
+  if (!marq) return []
+  const m = marq
+  marq = null
+  const x = Number(m.el.getAttribute('x'))
+  const y = Number(m.el.getAttribute('y'))
+  const w = Number(m.el.getAttribute('width'))
+  const h = Number(m.el.getAttribute('height'))
+  if (m.el.parentNode) m.el.parentNode.removeChild(m.el)
+  if (w < 0.4 && h < 0.4) {          /* 点了一下没拖动：等同点空白 */
+    if (!m.mode) ed.setSelected('')
+    armed.value = false
+    syncArm()
+    return []
+  }
+  /* 框是**SVG 坐标**，房间是**布局单位** —— 先换算再比，别直接拿两组数比
+     （第一版就是直接比的，结果永远选不中任何东西）。 */
+  const lx = (x - ed.pad) / ed.scale + (ed.origin[0] || 0)
+  const ly = (y - ed.pad) / ed.scale + (ed.origin[1] || 0)
+  const lw = w / ed.scale
+  const lh = h / ed.scale
+  const hits = []
+  ed.nodes.forEach((n) => {
+    if (n.x < lx + lw && lx < n.x + n.w && n.y < ly + lh && ly < n.y + n.h) hits.push(n.name)
+  })
+  if (hits.length || !m.mode) ed.selectMany(hits, m.mode)
+  /* 框到东西才"举手"：下一次左键在框内直接拖动。空框等于取消。 */
+  armed.value = hits.length > 0
+  syncArm()
+  return hits
+}
+
+/* 这次按下是否落在"举手"的框内（含 3 SVG 单位的余量，与虚线框一致）。 */
+function insideArm(ev) {
+  const b = selBoxSvg()
+  if (!b) return false
+  const p = svgPoint(ev)
+  return p.x >= b.x - 3 && p.x <= b.x + b.w + 3 &&
+         p.y >= b.y - 3 && p.y <= b.y + b.h + 3
+}
+
+function startDrag(ev, nm, group) {
+  /* 拖的是"已在选区里的一间"就整组走；`group` 由调用方显式给（框内直接拖）时优先。 */
+  const names = group && group.length
+    ? group.slice()
+    : ((ed.selection.length > 1 && ed.selSet[nm]) ? ed.selection.slice() : [nm])
+  const start = new Map()
+  let x0 = Infinity
+  let y0 = Infinity
+  let x1 = -Infinity
+  let y1 = -Infinity
+  names.forEach((k) => {
+    const n = ed.nodeMap[k]
+    if (!n) return
+    start.set(k, { x: n.x, y: n.y })
+    x0 = Math.min(x0, n.x)
+    y0 = Math.min(y0, n.y)
+    x1 = Math.max(x1, n.x + n.w)
+    y1 = Math.max(y1, n.y + n.h)
+  })
+  if (!start.size) return
+  dragPos = new Map()
+  const b = stage.value.getBoundingClientRect()
+  drag = {
+    names,
+    main: nm,
+    start,
+    skip: dragSet(names),
+    bbox: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 },
+    sx: ev.clientX,
+    sy: ev.clientY,
+    bx: b.left,
+    by: b.top,
+    dx: 0,
+    dy: 0,
+    moved: false
+  }
+}
+
 function onDown(ev) {
   if (!svgEl) return
-  const b = stage.value.getBoundingClientRect()
+  /* 覆盖层（批量条 / 缩放条）上的按下**不能**当画板处理：
+     批量条的按钮在 `.ed-stage` 里边，mousedown 会冒泡上来，
+     于是点「上对齐」先把选区清空了，click 时已经没东西可对齐（实测：点了没反应）。 */
+  const t = ev.target
+  if (t && t.closest && t.closest('.ed-batch, .ed-zoom')) return
+  /* 右键 / 中键**永远**是平移，与当前工具无关（这条是硬约定，别改） */
   if (ev.button === 2 || ev.button === 1) {
     ev.preventDefault()
     pan = { sx: ev.clientX, sy: ev.clientY, moved: false }
@@ -292,30 +813,46 @@ function onDown(ev) {
   }
   if (ev.button !== 0) return
 
+  const mode = ev.shiftKey ? 'add' : (ev.altKey ? 'sub' : '')
+  if (tool.value === 'hand') {
+    ev.preventDefault()
+    pan = { sx: ev.clientX, sy: ev.clientY, moved: false }
+    return
+  }
+
   const nm = roomAt(ev.target)
+
+  if (tool.value === 'marquee') {
+    ev.preventDefault()
+    /* 框完之后"手臂还举着"：落在框内（选区包围盒）就是**继续拖这组**，
+       落在框外才退回框选 —— 这是作者要的手感，不需要先点中某一间房。 */
+    if (armed.value && !mode && insideArm(ev)) {
+      if (ed.selection.length) {
+        startDrag(ev, ed.selection[0], ed.selection)
+      }
+      return
+    }
+    armed.value = false
+    syncArm()
+    /* 选框工具：在任何地方按下都开始框选（包括按在房间上）——
+       移动是「移动工具」的职责，混在一起会让人不敢下笔。 */
+    if (!mode) ed.setSelected('')
+    startMarquee(ev, mode)
+    return
+  }
+
   if (!nm) {
-    /* 点空白：取消选中，**不**开始拖动（拖动只属于房间） */
-    if (ed.selected) ed.setSelected('')
+    if (!mode && ed.selection.length) ed.setSelected('')
     return
   }
   ev.preventDefault()
-  ed.setSelected(nm)
-  const n = ed.nodeMap[nm]
-  if (!n) return
-  drag = {
-    name: nm,
-    sx: ev.clientX,
-    sy: ev.clientY,
-    bx: b.left,
-    by: b.top,
-    x0: n.x,
-    y0: n.y,
-    w: n.w,
-    h: n.h,
-    moved: false,
-    nx: n.x,
-    ny: n.y
+  if (mode) {
+    ed.setSelected(nm, mode)
+    return
   }
+  if (!ed.selSet[nm]) ed.setSelected(nm)
+  const n = ed.nodeMap[nm]
+  if (n) startDrag(ev, nm)
 }
 
 function onMove(ev) {
@@ -333,46 +870,103 @@ function onMove(ev) {
     applyVB()
     return
   }
+  if (marq) { moveMarquee(ev); return }
   if (!drag) return
 
   const dx = ev.clientX - drag.sx
   const dy = ev.clientY - drag.sy
   if (!drag.moved && Math.abs(dx) + Math.abs(dy) < DRAG_MIN) return
   drag.moved = true
-  dragging.value = drag.name
+  dragging.value = drag.names.length > 1 ? ('拖动 ' + drag.names.length + ' 间') : drag.main
 
   const per = layoutPerScreen()
-  const rawX = drag.x0 + dx * per
-  const rawY = drag.y0 + dy * per
-  const sn = snap(drag.name, rawX, rawY, drag.w, drag.h)
-  drag.nx = sn.x
-  drag.ny = sn.y
+  /* 吸附的对象是**选区包围盒**（单间时就是它自己） */
+  const rawX = drag.bbox.x + dx * per
+  const rawY = drag.bbox.y + dy * per
+  const sn = snap(drag.skip, rawX, rawY, drag.bbox.w, drag.bbox.h)
+  drag.dx = sn.x - drag.bbox.x
+  drag.dy = sn.y - drag.bbox.y
 
-  const g = roomEls.get(drag.name)
-  if (g) {
-    const tx = (sn.x - drag.x0) * ed.scale
-    const ty = (sn.y - drag.y0) * ed.scale
+  dragPos = new Map()
+  drag.names.forEach((k) => {
+    const s = drag.start.get(k)
+    if (!s) return
+    const px = s.x + drag.dx
+    const py = s.y + drag.dy
+    dragPos.set(k, { x: px, y: py })
+    const g = roomEls.get(k)
+    if (!g) return
+    const tx = (px - s.x) * ed.scale
+    const ty = (py - s.y) * ed.scale
     g.setAttribute('transform', 'translate(' + tx.toFixed(2) + ' ' + ty.toFixed(2) + ')')
-  }
-  guides.value = sn.guides
+  })
+  setGuides(sn.bx, sn.by)
+  /* 虚框跟着选区走：`dragPos` 刚在这一帧更新完，这里同步一次包围盒。
+     与黄虚线不同，它不需要吸附信息，纯几何 —— 但同样**每帧**都要重算。 */
+  syncArm()
+  drag.names.forEach((k) => {
+    updateLinks(k)
+    updateDoors(k)
+  })
+}
+
+function clearPreview(d) {
+  const g0 = d || drag
+  if (!g0) return
+  g0.names.forEach((k) => {
+    const g = roomEls.get(k)
+    if (g) g.removeAttribute('transform')
+  })
+  dragPos = new Map()
+  restoreLinks()
+  restoreDoors()
 }
 
 function onUp() {
   if (stage.value) stage.value.classList.remove('panning')
-  guides.value = []
+  if (marq) { endMarquee(); return }
+  setGuides(null, null)
   dragging.value = ''
   const d = drag
   drag = null
   pan = null
-  if (d && d.moved) {
-    const g = roomEls.get(d.name)
-    if (g) g.removeAttribute('transform')
-    /* 写盘 + 重画交给 store：写盘是同步文件写，重画约 70 ms（布局缓存命中） */
-    ed.moveRoom(d.name, d.nx, d.ny)
-  }
+  if (!d || !d.moved) { clearPreview(d); return }
+
+  /* 吸附把它拉回原点：没真动，别写盘 */
+  if (Math.abs(d.dx) < 1e-6 && Math.abs(d.dy) < 1e-6) { clearPreview(d); return }
+
+  const pos = {}
+  d.names.forEach((k) => {
+    const s = d.start.get(k)
+    if (s) pos[k] = { x: s.x + d.dx, y: s.y + d.dy }
+  })
+
+  /* ⚠️ 这里**不能**先把 `transform` 摘掉再等后端重画：
+     摘掉的那一瞬间房间会弹回原位，而新图要 70–110 ms 才到 ——
+     中间这段就是"拖完闪一下、从原位置跳到新位置"。
+     正确做法是**让预览状态一直保持**，直到新 SVG 把整个 DOM 替换掉（那一帧就是终态）。
+     只有写盘失败时才退回原位（图不能骗人）。 */
+  const job = d.names.length === 1
+    ? ed.moveRoom(d.names[0], pos[d.names[0]].x, pos[d.names[0]].y)
+    : ed.applyPositions(pos)      /* 多条记录、一次写盘、一次重画 */
+  job.then((ok) => {
+    if (ok !== false) return
+    d.names.forEach((k) => {
+      const g = roomEls.get(k)
+      if (g) g.removeAttribute('transform')
+    })
+    dragPos = new Map()
+    restoreLinks()
+    restoreDoors()
+    /* 写盘失败退回原位时，虚线框也得一起退 —— 它读的是 `dragPos`，
+       这里刚清空，不补一次 `syncArm()` 的话框会停在拖动中的位置（图不能骗人）。 */
+    syncArm()
+  })
 }
 
 function onDblClick(ev) {
+  const t = ev.target
+  if (t && t.closest && t.closest('.ed-batch, .ed-zoom')) return
   if (roomAt(ev.target)) return
   fit()
 }
@@ -395,6 +989,62 @@ function applyGrid() {
 
 async function doUndo() { await ed.undoStep() }
 async function doRedo() { await ed.redoStep() }
+
+/* ---------------- 批量操作（B2：选中 ≥2 间时可用） ----------------
+ * 几何算在 store 里（`alignSelection` / `distributeSelection`），
+ * 这里只负责确认与调用 —— 同一套逻辑不写两遍，回归脚本也能直接打 store。
+ */
+
+function doAlign(kind) {
+  return ed.alignSelection(kind)
+}
+
+function doDistribute(axis) {
+  return ed.distributeSelection(axis)
+}
+
+function doBatchHidden(on) {
+  const list = ed.selection.slice()
+  const keep = list.filter((nm) => !isGate(nm))
+  const skip = list.length - keep.length
+  if (skip) ui.showToast('门始终显示（清单里单列），已跳过 ' + skip + ' 座')
+  if (!keep.length) return false
+  return ed.setHiddenMany(keep, on)
+}
+
+function doBatchReset() {
+  ui.confirm({
+    title: '还原这 ' + ed.selection.length + ' 间',
+    text: '把这些房间的人工位置 / 显隐丢掉，回到算法或随包层的状态？',
+    okText: '还原',
+    onOk: () => ed.resetMany(ed.selection)
+  })
+}
+
+/* ---------------- 快捷键 ---------------- */
+
+const KEY_TOOL = { v: 'move', m: 'marquee', h: 'hand', t: 'text' }
+
+function onKey(ev) {
+  if (!ed.active) return
+  const tag = String((ev.target && ev.target.tagName) || '').toLowerCase()
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return
+  const k = String(ev.key || '').toLowerCase()
+  if (KEY_TOOL[k]) {
+    ev.preventDefault()
+    pickTool(KEY_TOOL[k])
+    if (KEY_TOOL[k] === 'text') ui.showToast('文本框（P3）还没开放')
+    return
+  }
+  if (k === 'escape') {
+    ev.preventDefault()
+    if (marq) endMarquee()
+    armed.value = false
+    syncArm()
+    ed.setSelected('')
+  }
+}
 
 function doResetRoom() {
   if (!ed.selected) return
@@ -426,8 +1076,11 @@ function close() {
   emit('close')
 }
 
-function pickRow(n) {
-  ed.setSelected(n.name)
+function pickRow(n, ev) {
+  const mode = ev && ev.shiftKey ? 'add' : (ev && ev.altKey ? 'sub' : '')
+  ed.setSelected(n.name, mode)
+  armed.value = false
+  syncArm()
   focusRoom(n.name)
 }
 
@@ -435,12 +1088,14 @@ onMounted(() => {
   window.addEventListener('resize', onResize)
   window.addEventListener('mousemove', onMove)
   window.addEventListener('mouseup', onUp)
+  window.addEventListener('keydown', onKey)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onResize)
   window.removeEventListener('mousemove', onMove)
   window.removeEventListener('mouseup', onUp)
+  window.removeEventListener('keydown', onKey)
   if (srcTimer) clearTimeout(srcTimer)
   if (ed.active) ed.close()
 })
@@ -455,7 +1110,8 @@ defineExpose({ fit, focusRoom, svgEl: () => svgEl })
       <b class="ed-code">{{ ed.code }}</b>
       <span class="ed-role" id="ed-role">角色 · {{ roleName }}</span>
       <span class="ed-line"></span>
-      <label class="ed-grid">网格
+      <label class="ed-grid" title="拖动时的整格吸附步长（布局单位）。改它不会重排已摆好的房间。">
+        网格
         <input
           id="ed-grid"
           v-model.number="gridInput"
@@ -463,13 +1119,17 @@ defineExpose({ fit, focusRoom, svgEl: () => svgEl })
           min="0.1"
           max="20"
           step="0.1"
-          title="拖动时的整格吸附步长（布局单位）。改它不会重排已摆好的房间。"
           @change="applyGrid"
         >
+      </label>
+      <label class="ed-gridshow" title="显示背景网格（只影响本会话，不写配置）">
+        <input id="ed-grid-show" v-model="showGrid" type="checkbox">
+        显示
       </label>
       <span class="ed-stat" id="ed-stat">
         {{ editedCount }} 间人工 · {{ hiddenCount }} 间不显示<template v-if="ed.overlaps"> · <i class="warn">{{ ed.overlaps }} 处重叠</i></template>
       </span>
+      <span v-if="ed.selCount > 1" class="ed-stat ed-selcount" id="ed-selcount">已选 {{ ed.selCount }} 间</span>
       <span class="ed-line"></span>
       <button class="btn ghost" id="ed-undo" type="button" :disabled="!ed.canUndo" @click="doUndo">撤销</button>
       <button class="btn ghost" id="ed-redo" type="button" :disabled="!ed.canRedo" @click="doRedo">重做</button>
@@ -482,6 +1142,29 @@ defineExpose({ fit, focusRoom, svgEl: () => svgEl })
     <MapSrcBar />
 
     <div class="ed-body">
+      <div class="ed-tools" id="ed-tools">
+        <button
+          v-for="t in TOOLS"
+          :id="'ed-tool-' + t.id"
+          :key="t.id"
+          class="ed-tool"
+          :class="{ on: tool === t.id, soon: t.soon }"
+          type="button"
+          :title="t.hint"
+          :aria-pressed="tool === t.id ? 'true' : 'false'"
+          :data-tool="t.id"
+          @click="t.soon ? ui.showToast('文本框（P3）还没开放') : pickTool(t.id)"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path v-if="t.id === 'move'" d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" />
+            <rect v-else-if="t.id === 'marquee'" x="4" y="4" width="16" height="16" rx="1.5" stroke-dasharray="3 2.6" />
+            <path v-else-if="t.id === 'text'" d="M5 6.5V5h14v1.5M12 5v14M9 19h6" />
+            <path v-else d="M9 12V6.2a1.4 1.4 0 012.8 0V11m0 0V5.4a1.4 1.4 0 012.8 0V11m0 0V7a1.4 1.4 0 012.8 0v6.5c0 2.8-2.2 5-5 5h-1.4a4 4 0 01-3.1-1.5L7.9 14" />
+          </svg>
+          <i class="ed-tool-key">{{ t.key }}</i>
+        </button>
+      </div>
+
       <div
         class="ed-stage"
         id="geo-edit-stage"
@@ -496,9 +1179,25 @@ defineExpose({ fit, focusRoom, svgEl: () => svgEl })
         <div v-else-if="!ed.svg" class="ed-hold">正在算布局…<br>大区域要几秒</div>
         <div v-if="ed.svg" class="ed-svg-host" ref="svgHost" v-html="ed.svg"></div>
 
-        <i v-for="(g, i) in guides" :key="i" class="ed-guide"
-           :class="g.v ? 'v' : 'h'"
-           :style="g.v ? { left: g.x + 'px' } : { top: g.y + 'px' }"></i>
+        <div v-if="ed.selCount > 1" class="ed-batch" id="ed-batch">
+          <b class="ed-batch-n">已选 {{ ed.selCount }} 间</b>
+          <button id="ed-batch-hide" type="button" @click="doBatchHidden(true)">不显示</button>
+          <button id="ed-batch-show" type="button" @click="doBatchHidden(false)">显示</button>
+          <button id="ed-batch-reset" type="button" @click="doBatchReset">还原</button>
+          <i class="ed-vline"></i>
+          <button
+            v-for="a in ALIGN"
+            :id="'ed-align-' + a.id"
+            :key="a.id"
+            class="ed-mono"
+            type="button"
+            :title="a.hint"
+            @click="doAlign(a.id)"
+          >{{ a.label }}</button>
+          <i class="ed-vline"></i>
+          <button id="ed-dist-h" type="button" title="横向等距（≥3 间，两端不动）" @click="doDistribute('h')">横等距</button>
+          <button id="ed-dist-v" type="button" title="纵向等距（≥3 间，两端不动）" @click="doDistribute('v')">竖等距</button>
+        </div>
 
         <div class="ed-zoom">
           <button type="button" @click.stop="zoomBtn('out')">−</button>
@@ -521,15 +1220,18 @@ defineExpose({ fit, focusRoom, svgEl: () => svgEl })
             v-for="n in rows"
             :key="n.name"
             class="ed-row"
-            :class="{ on: n.name === ed.selected, hid: ed.hiddenSet[n.name], ed: ed.userRooms[n.name] }"
+            :class="{ on: n.name === ed.selected, sel: !!ed.selSet[n.name], hid: ed.hiddenSet[n.name], ed: ed.userRooms[n.name] }"
             :data-room="n.name"
-            @click="pickRow(n)"
+            @click="pickRow(n, $event)"
           >
             <input
               type="checkbox"
               :checked="!ed.hiddenSet[n.name]"
               :data-hide="n.name"
-              title="取消勾选 = 不画在图上（数据保留，随时可勾回来）"
+              :disabled="isGate(n.name)"
+              :title="isGate(n.name)
+                ? '门始终显示（清单里单列，也要从大门进房间卡看门槛）'
+                : '取消勾选 = 不画在图上（数据保留，随时可勾回来）'"
               @click.stop
               @change="ed.toggleHidden(n.name)"
             >

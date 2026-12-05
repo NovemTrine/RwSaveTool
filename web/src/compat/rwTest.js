@@ -393,6 +393,20 @@ export function installRwTest(session, config) {
       hidden: (e.hiddenList || []).length,
       overlaps: Number(e.overlaps) || 0,
       selected: e.selected || '',
+      selection: (e.selection || []).slice(),
+      selCount: (e.selection || []).length,
+      tool: e.tool || '',
+      marquee: document.querySelectorAll('#geo-edit-stage .ed-marquee').length,
+      /* 框选后保留的可拖动区域（SVG 坐标）；null = 没举手 */
+      arm: (function () {
+        const r = document.querySelector('#geo-edit-stage .ed-arm')
+        if (!r || r.getAttribute('display') === 'none') return null
+        return {
+          x: Number(r.getAttribute('x')), y: Number(r.getAttribute('y')),
+          w: Number(r.getAttribute('width')), h: Number(r.getAttribute('height'))
+        }
+      })(),
+      commits: Number(e.commits) || 0,
       dirty: !!e.dirty,
       layers: e.layers || {},
       error: e.error || '',
@@ -412,6 +426,53 @@ export function installRwTest(session, config) {
   T.editSelect = function (name) {
     editStore().setSelected(name)
     return editStore().selected
+  }
+
+  /* ---- B2：工具 / 多选 / 批量 ---- */
+
+  T.editTool = function (id) {
+    const el = document.querySelector('#ed-tools .ed-tool[data-tool="' + String(id) + '"]')
+    if (!el) return ''
+    el.click()
+    const on = document.querySelector('#ed-tools .ed-tool.on')
+    return on ? on.getAttribute('data-tool') : ''
+  }
+
+  /* 按房号列表设选区（mode：'' 替换 / 'add' / 'sub'） */
+  T.editSelectMany = function (list, mode) {
+    const e = editStore()
+    e.selectMany(Array.isArray(list) ? list : [], String(mode || ''))
+    return (e.selection || []).slice()
+  }
+
+  /* 选区几何（布局单位）：包围盒 —— 脚本用它检查"组内相对位置不变" */
+  T.editSelBox = function () {
+    const e = editStore()
+    const list = (e.selection || []).map((nm) => e.nodeMap[nm]).filter(Boolean)
+    if (!list.length) return null
+    let x0 = Infinity
+    let y0 = Infinity
+    let x1 = -Infinity
+    let y1 = -Infinity
+    list.forEach((n) => {
+      x0 = Math.min(x0, n.x)
+      y0 = Math.min(y0, n.y)
+      x1 = Math.max(x1, n.x + n.w)
+      y1 = Math.max(y1, n.y + n.h)
+    })
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, n: list.length }
+  }
+
+  T.editBatchHidden = function (on) {
+    return editStore().setHiddenMany(editStore().selection, !!on)
+  }
+
+  T.editAlign = function (kind) {
+    return editStore().alignSelection(String(kind || ''))
+  }
+
+  T.editDistribute = function (axis) {
+    return editStore().distributeSelection(String(axis || 'h'))
   }
 
   /* 单间几何（布局单位）。脚本靠它算"拖动后的应有像素位移"：

@@ -975,7 +975,12 @@ class Api:
                    "density": density, "cached": False, "ms": 0,
                    # 布局单位 → SVG 像素的系数（`s = (width-2pad)/(x1-x0)`）。
                    # 编辑器拿它把鼠标位移换算回布局单位；只读不改，老调用方无视即可。
-                   "scale": r.get("scale") or 0}
+                   "scale": r.get("scale") or 0,
+                   # 换算式 `svg = pad + (layout - origin) * scale` 的另两半，加上实际生效的
+                   # 曲线参数：编辑器画网格与"拖动时连线跟随"要用（B1）。
+                   "origin": r.get("origin") or [0, 0],
+                   "pad": r.get("pad") or 0,
+                   "curve": r.get("curve") or {}}
         _regmap_svg_cache[key] = payload
         while len(_regmap_svg_cache) > _REGMA_SVG_MAX:
             _regmap_svg_cache.popitem(last=False)

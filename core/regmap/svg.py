@@ -828,10 +828,18 @@ def build_svg(layout, width=2400, pad=14, colors=None, labels=False, frames=Fals
             continue
         segs = link_segments(pa_px, pb_px, ra, rb, rect_list, curve, s, inner)
         warn = e.get("conflict") or e.get("route") == "unresolved"
-        for (d, is_in) in segs:
+        # 归属与端点写进属性：编辑器拖动时要"只重算与这间房相连的线"，前端按
+        # `data-a` / `data-b` 建索引即可（GW 325 边、每间最多 5 度，重建代价可忽略）。
+        # 端点（`data-pa/pb`）是**最终落点**（含管道口偏移），不是矩形边——只给第一段带，
+        # 切段后的其余段共用同一对端点，重复写只会让 SVG 白胖 8%。
+        geom = ' data-a="%s" data-b="%s"' % (_attr(e["a"]), _attr(e["b"]))
+        ends = ' data-pa="%.2f,%.2f" data-pb="%.2f,%.2f"' % (
+            pa_px[0], pa_px[1], pb_px[0], pb_px[1])
+        for i, (d, is_in) in enumerate(segs):
             cls = "ln" + (" warn" if warn else "") + (" in" if is_in else "")
             op = ' style="stroke-opacity:%.2f"' % inner if is_in else ""
-            link_parts.append('<path class="%s"%s d="%s"/>' % (cls, op, d))
+            link_parts.append('<path class="%s"%s%s%s d="%s"/>'
+                              % (cls, geom, ends if i == 0 else "", op, d))
         n_links += 1
 
     # ---- 房间 ----
@@ -999,10 +1007,14 @@ def build_svg(layout, width=2400, pad=14, colors=None, labels=False, frames=Fals
     if door:
         out.append('<g class="doors" style="fill:var(--rg-door,%s)">' % th["door"])
         dw = max(1.6, s * 0.45)
-        for (pa_px, pb_px) in ends_px:
-            for (x, y) in (pa_px, pb_px):
-                out.append('<rect x="%.2f" y="%.2f" width="%.2f" height="%.2f"/>'
-                           % (x - dw * 0.5, y - dw * 0.5, dw, dw))
+        # `data-door` = 这个门点属于哪间房。编辑器拖动时要让它跟着房间走：
+        # 门点画在独立的 `.doors` 组里（必须压在最上层），不属于 `.rm` 的子节点，
+        # 所以 `translate` 房间分组时它不会动 —— 这就是"拖动后管道口留在原地"的原因。
+        for e, (pa_px, pb_px) in zip(edges, ends_px):
+            for (x, y), owner in ((pa_px, e["a"]), (pb_px, e["b"])):
+                out.append('<rect data-door="%s" x="%.2f" y="%.2f" '
+                           'width="%.2f" height="%.2f"/>'
+                           % (_attr(owner), x - dw * 0.5, y - dw * 0.5, dw, dw))
         out.append("</g>")
 
     out.append("</svg>")
@@ -1013,7 +1025,14 @@ def build_svg(layout, width=2400, pad=14, colors=None, labels=False, frames=Fals
             # `region` = 是否按子区域给每间房下发了 `--rg-air/--rg-cg`（前端改色的前提）。
             # 关掉时（色卡显式给了 `air`）房间上不会有内联变量，前端就别去改它们。
             "region": bool(use_region),
-            "scale": s}
+            "scale": s,
+            # 坐标换算的另一半：`svg = pad + (layout - origin) * scale`。
+            # 编辑器要靠它把布局坐标换成 SVG 坐标（画网格、重算拖动中的连线），
+            # 没有这两个值就只能从 DOM 反推，而反推是"参考线错位"那个 bug 的来源。
+            "origin": [x0, y0], "pad": pad,
+            # 实际生效的曲线参数（None = 用默认 k=0.42 / min=1.5）。
+            # 前端拖动时要按同一套参数重算控制点，否则松手会跳一下。
+            "curve": dict(curve) if isinstance(curve, dict) else {}}
 
 
 def _attr(v):

@@ -1173,10 +1173,44 @@
   .ed-grid{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--dim)}
   .ed-grid input{width:62px;font:inherit;font-size:11.5px;padding:3px 6px;border-radius:7px;
     border:1px solid var(--line);background:var(--panel2);color:var(--text)}
+  .ed-gridshow{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--dim);
+    cursor:pointer;user-select:none}
+  .ed-gridshow input{width:13px;height:13px;accent-color:var(--accent);cursor:pointer}
   .ed-stat{font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums}
   .ed-stat .warn{color:#d9863a;font-style:normal}
 
   .ed-body{display:flex;gap:10px;flex:1 1 auto;min-height:0}
+  /* ---- 功能区（B2）：左缘 34px 竖排工具条 ---- */
+  .ed-tools{flex:none;width:34px;display:flex;flex-direction:column;gap:4px;padding:2px 0;
+    align-items:center}
+  .ed-tool{position:relative;width:32px;height:32px;display:flex;align-items:center;
+    justify-content:center;border-radius:8px;border:1px solid transparent;background:none;
+    color:var(--dim);cursor:pointer;padding:0}
+  .ed-tool svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.6;
+    stroke-linecap:round;stroke-linejoin:round}
+  .ed-tool:hover{background:var(--panel2);color:var(--text)}
+  .ed-tool.on{background:var(--panel2);border-color:var(--line);color:var(--accent)}
+  .ed-tool.soon{opacity:.42}
+  .ed-tool-key{position:absolute;right:2px;bottom:0;font-style:normal;font-size:8.5px;
+    line-height:1;opacity:.6}
+  /* 框选框：填充极淡、虚线边；画在 SVG 用户坐标系里，缩放自动跟着走 */
+  .ed-marquee{fill:#9fe8ef;fill-opacity:.07;stroke:#9fe8ef;stroke-opacity:.85;
+    stroke-width:1;stroke-dasharray:4 3;pointer-events:none}
+  /* 框选后保留的"可拖动区域"：比框选时的虚线更淡，提示"这里面按左键=拖动" */
+  .ed-arm{fill:none;stroke:#9fe8ef;stroke-opacity:.5;stroke-width:1;
+    stroke-dasharray:6 5;pointer-events:none}
+  /* 批量操作条：压在舞台上沿，不占布局（关掉选中就消失） */
+  .ed-batch{position:absolute;left:8px;top:8px;z-index:6;display:flex;align-items:center;
+    gap:5px;flex-wrap:wrap;max-width:calc(100% - 16px);padding:5px 8px;border-radius:10px;
+    background:rgba(12,16,22,.9);border:1px solid var(--line);backdrop-filter:blur(6px);
+    font-size:11.5px;color:var(--text)}
+  .ed-batch button{font:inherit;font-size:11.5px;padding:2px 7px;border-radius:6px;
+    border:1px solid var(--line);background:var(--panel2);color:var(--text);cursor:pointer}
+  .ed-batch button:hover{border-color:var(--accent);color:var(--accent)}
+  .ed-batch .ed-mono{min-width:22px;padding:2px 4px;text-align:center}
+  .ed-batch-n{color:var(--accent);font-weight:600}
+  .ed-vline{width:1px;height:14px;background:var(--line);display:inline-block}
+  .ed-selcount{color:var(--accent)}
   .ed-stage{position:relative;flex:1 1 auto;min-width:0;border:1px solid var(--line);
     border-radius:12px;overflow:hidden;background:#05070a;user-select:none;touch-action:none;
     cursor:default}
@@ -1192,10 +1226,14 @@
   .ed-stage .rm.is-hidden{opacity:.24;transition:opacity .12s}
   .ed-stage .rm.is-hidden .hit{stroke:#8b94a6;stroke-dasharray:5 4;stroke-width:1.2;
     stroke-opacity:.85}
-  .ed-guide{position:absolute;background:var(--accent);pointer-events:none;z-index:5;
-    opacity:.85}
-  .ed-guide.v{top:0;bottom:0;width:1px}
-  .ed-guide.h{left:0;right:0;height:1px}
+  /* 参考线画在 SVG 里（用户坐标系）——位置不再经过 getBoundingClientRect，
+     所以放大到 320% 也不会"靠右越偏"。虚线的周期由 JS 按屏幕像素换算后写到属性上。 */
+  .ed-guide{stroke:#e8b23a;stroke-opacity:.9;stroke-linecap:butt}
+  html[data-theme="light"] .ed-guide{stroke:#b8730e;stroke-opacity:.95}
+  /* 背景网格：两级。细线每 1/5 格，粗线每 10 格；密度分级由 JS 按屏幕间距切换。 */
+  .ed-gridline{stroke:var(--muted)}
+  .ed-gridline.fine{stroke-opacity:.12}
+  .ed-gridline.bold{stroke-opacity:.26}
   .ed-hold{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
     text-align:center;padding:0 18px;color:#7d8f99;font-size:12.5px;letter-spacing:.03em}
   .ed-hold.err{color:#e08a8a}
@@ -1225,6 +1263,8 @@
     font-size:11.5px;color:var(--muted);cursor:pointer;transition:background .1s}
   .ed-row:hover{background:color-mix(in srgb,var(--text) 7%,transparent)}
   .ed-row.on{background:var(--accent-soft);color:var(--text)}
+  /* 多选里非主选中：只给一条左边线，别和 .on 抢视觉（主选中永远最亮） */
+  .ed-row.sel:not(.on){box-shadow:inset 2px 0 0 var(--accent);color:var(--text)}
   .ed-row.hid{opacity:.6}
   .ed-row input[type=checkbox]{flex:none;accent-color:var(--accent);cursor:pointer;margin:0}
   .ed-name{flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;

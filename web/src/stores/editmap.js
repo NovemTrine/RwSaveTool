@@ -68,6 +68,9 @@ export const useEditMap = defineStore('editmap', {
     h: 0,
     keepView: false,
     scale: 0,          // 布局单位 → SVG 像素
+    origin: [0, 0],    // 换算的另一半：svg = pad + (layout - origin) * scale
+    pad: 0,
+    curve: {},         // 本次渲染实际生效的曲线参数（拖动时按同一套重算）
     nodes: [],         // [{name,x,y,w,h}]（含人工坐标的**当前**位置）
     nodeMap: {},       // 同名索引，吸附用
 
@@ -85,10 +88,18 @@ export const useEditMap = defineStore('editmap', {
     disabled: false,
 
     /* 交互 */
+    /* 当前工具（B2）。放 store 里而不是组件里：回归脚本要能同步读到，
+       读 DOM 的 class 会慢一帧（Vue 的更新是异步的）。 */
+    tool: 'move',
     selected: '',
+    /* 多选（B2）：`selected` 仍是"主选中"（侧栏详情、单间还原都吃它），
+       这里存整个选区。单选时两者一致，所以老断言 `selected` 不受影响。 */
+    selection: [],
     dirty: false,
     touched: false,
     saving: false,
+    /* 写盘次数（回归用）：批量拖动应该只 +1，不是每间 +1 */
+    commits: 0,
     overlaps: 0,
     editedCount: 0,
     undo: [],
@@ -107,6 +118,12 @@ export const useEditMap = defineStore('editmap', {
     },
     canUndo: (state) => state.undo.length > 0,
     canRedo: (state) => state.redo.length > 0,
+    selCount: (state) => state.selection.length,
+    selSet(state) {
+      const out = {}
+      for (let i = 0; i < state.selection.length; i++) out[state.selection[i]] = true
+      return out
+    },
     /* 「已改」= 本机用户层里对这间房有记录 */
     isEdited(state) {
       return (name) => {
@@ -146,6 +163,7 @@ export const useEditMap = defineStore('editmap', {
       this.nodes = []
       this.nodeMap = {}
       this.selected = ''
+      this.selection = []
       this.touched = false
       /* 退出后普通地图**必须**重取一次，不能只在 dirty 时重取：
          `dirty` 在每次提交落盘后就清零了（改动是即时的），按它判断会让
@@ -246,6 +264,9 @@ export const useEditMap = defineStore('editmap', {
       this.w = s.w
       this.h = s.h
       this.scale = Number(s.scale) || 0
+      this.origin = Array.isArray(s.origin) ? s.origin : [0, 0]
+      this.pad = Number(s.pad) || 0
+      this.curve = s.curve || {}
       this.overlaps = this._overlaps(nodes)
       this.editedCount = Object.keys(this.userRooms).length
       this.keepView = !!keepView
@@ -318,6 +339,7 @@ export const useEditMap = defineStore('editmap', {
         this.error = '保存失败：' + ((res && (res.error || res.detail)) || '未知错误')
         return false
       }
+      this.commits++
       this.savedRooms = clone(this.userRooms)
       this.hiddenList = (res.hidden || []).slice()
       this.orphans = res.orphans || []
@@ -330,8 +352,174 @@ export const useEditMap = defineStore('editmap', {
 
     /* ---------------- 编辑动作 ---------------- */
 
-    setSelected(name) {
-      this.selected = String(name || '').toUpperCase()
+    /* 当前工具（B2）。把"文本框"排在外面的原因是它还没做（P3）。 */
+    setTool(id) {
+      const ok = ['move', 'marquee', 'hand']
+      if (ok.indexOf(String(id)) < 0) return false
+      this.tool = String(id)
+      return true
+    },
+
+    /* 单选：`mode` 用来配合 Shift / Alt（B2 的选框与清单都用它）
+       - 'add'    追加
+       - 'sub'    减选
+       - 其它     替换
+       `selected` 始终指向"最后点的那一间"，选区为空时清空。 */
+    setSelected(name, mode) {
+      const nm = String(name || '').toUpperCase()
+      if (!nm) {
+        this.selected = ''
+        this.selection = []
+        return
+      }
+      const cur = this.selection.slice()
+      const at = cur.indexOf(nm)
+      if (mode === 'add') {
+        if (at < 0) cur.push(nm)
+      } else if (mode === 'sub') {
+        if (at >= 0) cur.splice(at, 1)
+        if (this.selected === nm) this.selected = cur.length ? cur[cur.length - 1] : ''
+        this.selection = cur
+        return
+      } else {
+        this.selection = [nm]
+        this.selected = nm
+        return
+      }
+      this.selection = cur
+      this.selected = nm
+    },
+
+    /* 整批替换选区（选框用：一次给全量，避免逐间 toggle） */
+    selectMany(list, mode) {
+      const names = []
+      ;(list || []).forEach((x) => {
+        const nm = String(x || '').toUpperCase()
+        if (nm && names.indexOf(nm) < 0) names.push(nm)
+      })
+      if (mode === 'add' || mode === 'sub') {
+        const cur = this.selection.slice()
+        if (mode === 'add') {
+          names.forEach((nm) => { if (cur.indexOf(nm) < 0) cur.push(nm) })
+        } else {
+          const drop = {}
+          names.forEach((nm) => { drop[nm] = true })
+          for (let i = cur.length - 1; i >= 0; i--) if (drop[cur[i]]) cur.splice(i, 1)
+        }
+        this.selection = cur
+        this.selected = cur.length ? cur[cur.length - 1] : ''
+        return cur.length
+      }
+      this.selection = names
+      this.selected = names.length ? names[names.length - 1] : ''
+      return names.length
+    },
+
+    /* 批量摆位：`pos = {房号: {x, y}}`（布局单位）。**一次** pushUndo + **一次** commit —
+       写盘与重画都只做一遍，几十间房也是 70–110 ms。 */
+    async applyPositions(pos) {
+      const keys = Object.keys(pos || {})
+      if (!keys.length) return false
+      this._pushUndo()
+      keys.forEach((k) => {
+        const nm = String(k || '').toUpperCase()
+        const p = pos[k] || {}
+        const rec = Object.assign({}, this.userRooms[nm] || {})
+        if (Number.isFinite(Number(p.x))) rec.x = r3(p.x)
+        if (Number.isFinite(Number(p.y))) rec.y = r3(p.y)
+        /* 拖动被隐掉的房间 = 用户想让它回到图上（与 moveRoom 同一约定） */
+        if (rec.hidden && Number.isFinite(Number(rec.x)) && Number.isFinite(Number(rec.y))) {
+          rec.hidden = false
+        }
+        this.userRooms[nm] = rec
+      })
+      this.dirty = true
+      return this.commit()
+    },
+
+    /* 批量显隐（B2 的"显示 / 不显示"）。空数组 = 无操作，不会白写一次盘。 */
+    async setHiddenMany(list, on) {
+      const names = (list || []).map((x) => String(x || '').toUpperCase())
+        .filter((nm) => nm && !this._isGate(nm))
+      const todo = names.filter((nm) => !!this.hiddenSet[nm] !== !!on)
+      if (!todo.length) return false
+      this._pushUndo()
+      todo.forEach((nm) => {
+        const rec = Object.assign({}, this.userRooms[nm] || {})
+        if (on) {
+          rec.hidden = true
+          delete rec.x
+          delete rec.y
+        } else {
+          rec.hidden = false
+        }
+        this.userRooms[nm] = rec
+      })
+      this.dirty = true
+      return this.commit()
+    },
+
+    /* 六向对齐：对的是**选区包围盒**的边（不是画布、不是主选中）。
+       一次 applyPositions = 一次写盘 + 一次重画。 */
+    async alignSelection(kind) {
+      const list = (this.selection || []).map((nm) => this.nodeMap[nm]).filter(Boolean)
+      if (list.length < 2) return false
+      let x0 = Infinity
+      let y0 = Infinity
+      let x1 = -Infinity
+      let y1 = -Infinity
+      list.forEach((n) => {
+        x0 = Math.min(x0, n.x)
+        y0 = Math.min(y0, n.y)
+        x1 = Math.max(x1, n.x + n.w)
+        y1 = Math.max(y1, n.y + n.h)
+      })
+      const bw = x1 - x0
+      const bh = y1 - y0
+      const pos = {}
+      list.forEach((n) => {
+        let x = n.x
+        let y = n.y
+        if (kind === 'left') x = x0
+        else if (kind === 'hcenter') x = x0 + (bw - n.w) / 2
+        else if (kind === 'right') x = x0 + bw - n.w
+        else if (kind === 'top') y = y0
+        else if (kind === 'vcenter') y = y0 + (bh - n.h) / 2
+        else if (kind === 'bottom') y = y0 + bh - n.h
+        pos[n.name] = { x, y }
+      })
+      return this.applyPositions(pos)
+    },
+
+    /* 等距分布：两端固定，中间按**间隙相等**排（房间宽窄不一，按中心排会看起来不匀）。 */
+    async distributeSelection(axis) {
+      const list = (this.selection || []).map((nm) => this.nodeMap[nm]).filter(Boolean)
+      if (list.length < 3) return false
+      const horiz = axis !== 'v'
+      const sorted = list.slice().sort((a, b) => (horiz ? a.x - b.x : a.y - b.y))
+      const first = sorted[0]
+      const last = sorted[sorted.length - 1]
+      const span = horiz ? (last.x + last.w) - first.x : (last.y + last.h) - first.y
+      let used = 0
+      sorted.forEach((n) => { used += horiz ? n.w : n.h })
+      const gap = (span - used) / (sorted.length - 1)
+      let cur = horiz ? first.x : first.y
+      const pos = {}
+      sorted.forEach((n) => {
+        pos[n.name] = horiz ? { x: cur, y: n.y } : { x: n.x, y: cur }
+        cur += (horiz ? n.w : n.h) + gap
+      })
+      return this.applyPositions(pos)
+    },
+
+    /* 批量还原：删掉这些房间的本机记录，回到随包层 / 算法位置。 */    async resetMany(list) {
+      const names = (list || []).map((x) => String(x || '').toUpperCase())
+      const todo = names.filter((nm) => !!this.userRooms[nm])
+      if (!todo.length) return false
+      this._pushUndo()
+      todo.forEach((nm) => { delete this.userRooms[nm] })
+      this.dirty = true
+      return this.commit()
     },
 
     /* 拖动落点：`x / y` 是**布局单位**的左上角，已经吸附过。 */
@@ -350,9 +538,15 @@ export const useEditMap = defineStore('editmap', {
       return this.commit()
     },
 
+    /* 门**不能**隐藏：后端第四类筛选写明"门不参与"（`model.py`），
+       藏了也不会少画一间，写进文件反而让人以为生效了。这里直接拒。 */
+    _isGate(name) {
+      return String(name || '').toUpperCase().indexOf('GATE_') === 0
+    },
+
     async toggleHidden(name) {
       const nm = String(name || '').toUpperCase()
-      if (!nm) return false
+      if (!nm || this._isGate(nm)) return false
       const on = !this.hiddenSet[nm]
       const rec = Object.assign({}, this.userRooms[nm] || {})
       if (on) {

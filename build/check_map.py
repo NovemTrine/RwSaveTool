@@ -590,11 +590,17 @@ def main() -> int:
                            "document.querySelector('[data-mu=\"all\"]').click();"
                            "var c=document.querySelector('#mu-body .mu-chip[data-focus^=\"GATE_\"]');"
                            "if(!c) return ''; var n=c.getAttribute('data-focus'); c.click(); return n;})()")
-            time.sleep(1.2)
-            out["gateFocus"] = loads(js(
-                "JSON.stringify((function(){var r=(window.__rwTest&&window.__rwTest.roomCard)"
-                "?window.__rwTest.roomCard():{};return {name:%r, open:r.open, title:r.title,"
-                "sub:r.sub};})())" % (gate_name or "")))
+            # 等副标题落地，别死等固定时间：换卡时上一张卡的 canvas/DOM 会把 JS 主线程
+            # 占住 1.5 s 上下（实测 room_geometry 本身只要 5 ms，慢的是主线程），
+            # 原来写死 1.2 s 会稳定抢跑，读到的还是「正在读取布局…」。
+            for _ in range(24):
+                time.sleep(0.25)
+                out["gateFocus"] = loads(js(
+                    "JSON.stringify((function(){var r=(window.__rwTest&&window.__rwTest.roomCard)"
+                    "?window.__rwTest.roomCard():{};return {name:%r, open:r.open, title:r.title,"
+                    "sub:r.sub};})())" % (gate_name or "")))
+                if ((out["gateFocus"] or {}).get("sub") or "") not in ("", "正在读取布局…"):
+                    break
             gf = out["gateFocus"]
             check("点大门条目能开房间卡（副标题带业力门槛）",
                   bool(gate_name) and gf.get("open") and "业力门" in (gf.get("sub") or ""),
