@@ -307,6 +307,31 @@ def main() -> int:
             ))
             om = out["ovModal"] or {}
             check("点总览格子能打开地图", om.get("open") and om.get("stage"), str(out["ovOpen"]))
+
+            # ---- B4 贴满：全屏页铺满窗口，且没有圆角/外边框（判据只有 `.modal-card.full`）----
+            out["fullBleed"] = loads(js(
+                "JSON.stringify((function(){"
+                "var m=document.getElementById('modal');"
+                "var c=document.getElementById('modal-card');"
+                "if(!m||!c) return {err:'no modal'};"
+                "var r=c.getBoundingClientRect(), cs=getComputedStyle(c);"
+                "return {w:Math.round(r.width), h:Math.round(r.height),"
+                " iw:window.innerWidth, ih:window.innerHeight,"
+                " radius:cs.borderTopLeftRadius, pad:getComputedStyle(m).padding,"
+                " bodyPad:getComputedStyle(document.getElementById('modal-body')).padding,"
+                " hasFull: c.classList.contains('full')};})())"
+            )) or {}
+            fb = out["fullBleed"]
+            check("全屏页铺满窗口（卡片宽高与 innerWidth/Height 差 ≤ 1px）",
+                  fb.get("hasFull") is True and
+                  abs(int(fb.get("w") or 0) - int(fb.get("iw") or 0)) <= 1 and
+                  abs(int(fb.get("h") or 0) - int(fb.get("ih") or 0)) <= 1,
+                  f"{fb.get('w')}x{fb.get('h')} vs {fb.get('iw')}x{fb.get('ih')}")
+            check("全屏页零圆角、零外边距（弹窗 padding 与卡片圆角都是 0）",
+                  (fb.get("radius") or '') in ("0px", "0px 0px 0px 0px") and
+                  str(fb.get("pad") or "").strip() in ("0px", "0px 0px 0px 0px") and
+                  str(fb.get("bodyPad") or "").strip() in ("0px", "0px 0px 0px 0px"),
+                  f"radius={fb.get('radius')} pad={fb.get('pad')} bodyPad={fb.get('bodyPad')}")
             check("地图是几何图（有 SVG、有房间组）",
                   om.get("svg") and (om.get("rooms") or 0) > 0, str(om))
             js("var b=document.getElementById('modal-close'); if(b) b.click();")
@@ -708,94 +733,48 @@ def main() -> int:
             check("窄长区域也能画出房间", nr.get("open") and (nr.get("rooms") or 0) > 0, str(nr)[:140])
             check("几何图撑满舞台高度", nr.get("fillsH"), f"pct={nr.get('pct')}")
 
-            # ---- 背景取色：只改 CSS 变量，不重取 SVG、不重排（V1.24 修） ----
-            # 老行为：改一次背景色 → opts 变 → 布局缓存作废 → 重算 1–2 s → 整张 SVG
-            # 重新插入 DOM（看起来"地图重画了一遍，房间还换了位置"）。
-            # 现在：直接改房间 `<g>` 的 `--rg-air`，不发请求、不换 <svg>。
-            out["bgLive"] = loads(js(
-                "JSON.stringify((function(){"
-                "var st=document.getElementById('geo-stage');"
-                "var svg=st&&st.querySelector('svg'); if(!svg) return {err:'no svg'};"
-                "svg.__probe=1;"                                  # 打个记号，换过就没了
-                "var rm=[].slice.call(st.querySelectorAll('.rm[data-sub]'));"
-                "var main=rm.filter(function(e){return (e.getAttribute('data-sub')||'')==='';});"
-                "var sub=rm.filter(function(e){return (e.getAttribute('data-sub')||'')!=='';});"
-                "if(!main.length) return {err:'no main group'};"
-                "function air(e){return getComputedStyle(e).getPropertyValue('--rg-air').trim();}"
-                "var r=svg.querySelector('.rm rect');"
-                "var before={rect:r.getAttribute('x')+' '+r.getAttribute('y'),"
-                "  air:air(main[0]), sub:sub.length?air(sub[0]):''};"
-                "var inp=document.getElementById('gc-bg'); if(!inp) return {err:'no input'};"
-                "var want='#'+'2E7D6B';"
-                "inp.value=want;"
-                "inp.dispatchEvent(new Event('input',{bubbles:true}));"
-                "var r2=svg.querySelector('.rm rect');"
-                "var after={rect:r2.getAttribute('x')+' '+r2.getAttribute('y'),"
-                "  air:air(main[0]), sub:sub.length?air(sub[0]):''};"
-                "return {n:rm.length, subN:sub.length, want:want.toUpperCase(),"
-                "  before:before, after:after,"
-                "  sameSvg:svg.__probe===1 && st.querySelector('svg')===svg};})())"
-            )) or {}
-            bl = out["bgLive"]
-            check("改背景色当场生效（房间底色变了）",
-                  (bl.get("after", {}).get("air") or "").upper() == bl.get("want"),
-                  str(bl)[:150])
-            check("改背景色不重新取图（<svg> 还是同一份）",
-                  bl.get("sameSvg") is True, str(bl.get("err") or ""))
-            check("改背景色不改布局（首间房 rect 坐标不动）",
-                  bl.get("before", {}).get("rect") == bl.get("after", {}).get("rect"),
-                  "%s → %s" % (bl.get("before", {}).get("rect"),
-                               bl.get("after", {}).get("rect")))
-            check("改背景色不影响别的分组",
-                  (bl.get("before", {}).get("sub") or "") ==
-                  (bl.get("after", {}).get("sub") or ""),
-                  "%s → %s" % (bl.get("before", {}).get("sub"),
-                               bl.get("after", {}).get("sub")))
-            js("var b=document.getElementById('geo-bg-reset'); if(b) b.click();")
-
-            # ---- 配色预设：只剩「默认 / 经典」，且「默认」= 清掉本区自定义（V1.24 №9b） ----
-            # 原来的「还原」按钮删掉了；它和「默认」语义重叠，而旧「默认」会把 `c` 写成固定值、
-            # 反过来盖掉每个子区域派生的 `--rg-cg`。现在「默认」干的就是原来「还原」的事。
-            out["palPreset"] = loads(js(
+            # ---- B3：设置面板拆过之后只剩三件东西 ----
+            # 配色 / 连线滑杆 / 背景取色迁到编辑器的「颜色和连线」，标注开关整段删除。
+            # 这里守的是**结构**：控件确实都搬走了、没留下半截取色器；
+            # 配色的端到端（改色 → 落到 CSS 变量 → 还原）随控件一起搬到
+            # `check_edit_p2.py` 的「颜色和连线」段 —— 那一段在编辑器里跑，判据不变。
+            out["palSplit"] = loads(js(
                 "JSON.stringify((function(){"
                 "var pop=document.getElementById('geo-pal-pop'); if(!pop) return {err:'no pop'};"
-                "var heads=[].slice.call(pop.querySelectorAll('.geo-pal-head [data-rgpreset]'));"
-                "var oldReset=!!document.getElementById('geo-pal-reset');"
-                "var wrap=document.getElementById('geo-wrap'); if(!wrap) return {err:'no wrap'};"
-                "function gv(k){return getComputedStyle(wrap).getPropertyValue('--rg-'+k).trim();}"
-                "var ci=pop.querySelector('#geo-pal-grid input[data-rgk=\"c\"]');"
-                "if(!ci) return {err:'no c input'};"
-                "var want='#'+'3A6B8F';"          # 随便一个不可能是派生色的值
-                "ci.value=want; want=ci.value;"   # 浏览器可能规范化，以它读回来的为准
-                "ci.dispatchEvent(new Event('input',{bubbles:true}));"
-                "var cSet=gv('c');"
-                "var def=heads.filter(function(b){return b.getAttribute('data-rgpreset')==='def';})[0];"
-                "if(def) def.click();"
-                "var cReset=gv('c');"
-                "var cg={},n=0;"
-                "[].slice.call(document.querySelectorAll('#geo-stage .rm[data-sub]')).forEach(function(e){"
-                "  var v=getComputedStyle(e).getPropertyValue('--rg-cg').trim();"
-                "  if(v){cg[v]=1; n++;}"
-                "});"
-                "return {presets:heads.map(function(b){return b.textContent.trim();}),"
-                "  oldReset:oldReset, want:want, cSet:cSet, cReset:cReset,"
-                "  cgColors:Object.keys(cg).length, cgRooms:n};})())"
+                "function n(sel){return pop.querySelectorAll(sel).length;}"
+                "return {cols:n('input[type=color]'), rng:n('input[type=range]'),"
+                "  chk:n('input[type=checkbox]'), sel:n('select'),"
+                "  presets:[].slice.call(pop.querySelectorAll('[data-rgpreset]')).map("
+                "    function(b){return b.textContent.trim();}),"
+                "  grid:!!document.getElementById('geo-pal-grid'),"
+                "  anno:!!document.getElementById('geo-anno'),"
+                "  bg:!!document.getElementById('geo-bg'),"
+                "  setAnno:typeof (window.__rwMapCtx||{}).setAnno==='function'};})())"
             )) or {}
-            pp = out["palPreset"]
-            check("配色只剩「默认 / 经典」两个按钮，「还原」已删",
-                  pp.get("presets") == ["默认", "经典"] and pp.get("oldReset") is False,
-                  str(pp.get("presets") or pp.get("err")))
-            # 三步都要成立：① 输入框收下了这个色（不是被浏览器弹成 #000000）；
-            # ② 改 `c` 当场落到 `--rg-c`；③ 点「默认」把它撤掉（回落到按子区域派生）。
-            check("「默认」= 清掉本区自定义（`--rg-c` 先设上、再被移除）",
-                  bool(pp.get("want")) and
-                  (pp.get("want") or "").lower() != "#000000" and
-                  (pp.get("cSet") or "").upper() == (pp.get("want") or "").upper() and
-                  not (pp.get("cReset") or ""),
-                  "设成 %s（读回 %s）→ 默认后 %r"
-                  % (pp.get("want"), pp.get("cSet"), pp.get("cReset")))
-            check("房间仍有按子区域派生的 `--rg-cg`（没被固定灰抹平）",
-                  (pp.get("cgRooms") or 0) > 0, str(pp.get("cgRooms")))
+            ps = out["palSplit"]
+            check("「设置」只剩 1 个勾选 + 2 个下拉（模式 / 引擎），一个取色器都没有",
+                  ps.get("chk") == 1 and ps.get("sel") == 2 and
+                  ps.get("cols") == 0 and ps.get("rng") == 0,
+                  str(ps)[:170])
+            check("调色板 / 标注 / 背景取色都已从「设置」撤走（预设按钮一并删除）",
+                  ps.get("grid") is False and ps.get("anno") is False and
+                  ps.get("bg") is False and ps.get("presets") == [],
+                  str(ps)[:170])
+
+            # 控件删了、**能力**要留着：`geoAnno()` 仍能关掉子区域名（不读配置、不写配置）。
+            n0 = loads(js("JSON.stringify(window.__rwTest.geoState())")) or {}
+            js("window.__rwTest.geoAnno('labels', 0)")
+            time.sleep(2.2)
+            nOff = loads(js("JSON.stringify(window.__rwTest.geoState())")) or {}
+            js("window.__rwTest.geoAnno('labels', 1)")
+            time.sleep(2.2)
+            nBack = loads(js("JSON.stringify(window.__rwTest.geoState())")) or {}
+            # 注意别用 `x or -1` 兜底：`annos` 判的就是 0，0 是假值会被当成"没读到"
+            a0, aoff, aback = n0.get("annos"), nOff.get("annos"), nBack.get("annos")
+            check("标注开关已删，但 `geoAnno()` 能力还在（关掉 labels → 子区域名归零）",
+                  ps.get("setAnno") is True and None not in (a0, aoff, aback) and
+                  int(a0) > 0 and int(aoff) == 0 and int(aback) == int(a0),
+                  "base=%s off=%s back=%s" % (a0, aoff, aback))
 
             out["final"] = loads(js(
                 "JSON.stringify({modalStillOpen:!document.getElementById('modal').hidden,"

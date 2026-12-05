@@ -414,7 +414,15 @@ export function installRwTest(session, config) {
       els: document.querySelectorAll('#geo-edit-stage .rm[data-room]').length,
       elsHidden: document.querySelectorAll('#geo-edit-stage .rm.is-hidden').length,
       elsEdited: document.querySelectorAll('#geo-edit-stage .rm.is-edited').length,
-      elsSel: document.querySelectorAll('#geo-edit-stage .rm.is-sel').length
+      elsSel: document.querySelectorAll('#geo-edit-stage .rm.is-sel').length,
+      /* P3：有子区域数据的房间数 + 子区域名（「+ 地名」能不能用看它）。
+         用 `subs` 而不是让脚本去点按钮试：脚本要能先判断"这个区有没有地名可加"。 */
+      subs: (function () {
+        const seen = {}
+        nodes.forEach((n) => { if (n.sub) seen[n.sub] = 1 })
+        return Object.keys(seen).sort()
+      })(),
+      elsItems: document.querySelectorAll('#geo-edit-stage g.it[data-item]').length
     }
   }
 
@@ -475,6 +483,75 @@ export function installRwTest(session, config) {
     return editStore().distributeSelection(String(axis || 'h'))
   }
 
+  /* ---- P3：文本框 / 子区域地名 ----
+   *
+   * 这些钩子只驱动**数据路径**（add / update / move / remove），鼠标手感
+   * （点中、拖动、双击改字）由 `check_edit_p2.py` 用真实事件打 —— 从钩子走捷径
+   * 的话，"点不中文字"这类问题永远测不出来。
+   */
+
+  T.editItems = function () {
+    const e = editStore()
+    return {
+      n: (e.items || []).length,
+      sel: e.selectedItem || '',
+      warn: (e.itemWarn || []).slice(),
+      hidden: e.itemsHidden,
+      bundled: (e.bundledItems || []).slice(),
+      list: (e.items || []).map((it) => ({
+        id: it.id, kind: it.kind, text: it.text, sub: it.sub || '',
+        anchor: it.anchor || '', side: it.side || '',
+        dx: ('dx' in it) ? it.dx : null, dy: ('dy' in it) ? it.dy : null,
+        size: ('size' in it) ? it.size : null, font: it.font || '',
+        show: it.show !== false
+      }))
+    }
+  }
+
+  T.editItemAdd = function (rec) {
+    return editStore().addItem(rec || {})
+  }
+
+  T.editItemUpdate = function (id, patch) {
+    return editStore().updateItem(String(id), patch || {})
+  }
+
+  T.editItemMove = function (id, dx, dy) {
+    return editStore().moveItem(String(id), dx, dy)
+  }
+
+  T.editItemAuto = function (id) {
+    return editStore().autoItem(String(id))
+  }
+
+  T.editItemDel = function (id) {
+    return editStore().removeItem(String(id))
+  }
+
+  T.editItemSelect = function (id) {
+    return editStore().selectItem(String(id || ''))
+  }
+
+  /* 文字在画布上的**屏幕矩形**（脚本用它做"跟着锚房间走"的断言）。
+     读 DOM 而不是读 store：这里要验的正是"渲染出来的位置"。 */
+  T.editItemBox = function (id) {
+    const g = document.querySelector('#geo-edit-stage g.it[data-item="' + String(id) + '"]')
+    if (!g) return null
+    const r = (g.querySelector('.it-hit') || g).getBoundingClientRect()
+    return { l: r.left, t: r.top, w: r.width, h: r.height }
+  }
+
+  /* 「颜色和连线」抽屉的开合（B3）。脚本别去点 DOM：抽屉是 `v-show`，
+     读 class 才知道真状态；点一次再读可能早了一帧。 */
+  T.editColors = function (on) {
+    const box = document.getElementById('ed-colors')
+    if (!box) return false
+    const want = on === undefined ? true : !!on
+    const btn = box.querySelector('#ed-colors-toggle')
+    if (box.classList.contains('open') !== want && btn) btn.click()
+    return box.classList.contains('open')
+  }
+
   /* 单间几何（布局单位）。脚本靠它算"拖动后的应有像素位移"：
      DOM 里的 `rect.hit.x` 是 `pad + (x - x0) * scale`，带一个整体偏移，
      只比较**差值**才不受偏移影响 —— 所以必须知道 x 的布局值。 */
@@ -503,9 +580,24 @@ export function installRwTest(session, config) {
     return editStore().save()
   }
 
-  T.editExit = function () {
-    editStore().close()
-    return true
+  /* 退出编辑器。`mode`：
+   *   · `'save'` / `'discard'` —— 直接执行（脚本用），不弹窗；
+   *   · 不给 —— 走真实流程（有改动时弹"保存 / 不保存 / 继续编辑"），返回 false，
+   *     脚本自己去找 `#confbox` 的按钮 —— 这样"退出会问"这件事本身也被测到。
+   */
+  T.editExit = function (mode) {
+    const e = editStore()
+    const m = String(mode || '')
+    if (m === 'save') { e._saveAndExit(); return true }
+    if (m === 'discard') { e._discardAndExit(); return true }
+    return e.exit()
+  }
+
+  /* 有没有草稿（磁盘上的 `<CODE>.draft.json`）+ 正式层是否被动过。
+     判断"编辑期间不碰正式文件"就靠这两个。 */
+  T.editDraft = function () {
+    const e = editStore()
+    return { hasDraft: !!e.hasDraft, dirty: !!e.dirty, active: !!e.active }
   }
 
   /* 布局单位 → SVG 像素的换算是否自洽：抽两间房，比较"节点宽度 × scale"与 DOM 里

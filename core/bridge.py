@@ -372,6 +372,29 @@ def _pin_map(code: str, slugcat: str, opts: dict | None) -> dict:
         return {}
 
 
+def _edit_items(code: str, slugcat: str, opts: dict | None) -> list:
+    """编辑层的人工文本框 / 地名（P3）。没有编辑指纹时**不读文件**（返回空）。
+
+    SVG 缓存键里已经带 `edit` 指纹（`_regmap_opts` 写进去的），所以改了 items
+    一定换 key、一定重画；这里不需要额外的版本判断。
+
+    编辑层坏掉时返回空表：宁可少画几行字，也不能让整张图出不来。
+
+    `opts.items` 可以直接给一份（回归脚本 / 单独出一张预览用），优先于编辑层 ——
+    这样验渲染不必先往 `region_data/` 里写文件。
+    """
+    if isinstance(opts, dict) and isinstance(opts.get("items"), (list, tuple)):
+        return list(opts.get("items") or [])
+    if not isinstance(opts, dict) or not opts.get("edit"):
+        return []
+    from . import editmap as _editmap
+
+    try:
+        return list((_editmap.load(code, slugcat or "") or {}).get("items") or [])
+    except Exception:              # noqa: BLE001 - 与 _overlay_edit 同一条纪律
+        return []
+
+
 def _overlay_edit(code: str, slugcat: str, payload: dict, fp: str, settle: bool = False) -> dict:
     """把人工编辑的坐标叠到一份**拷贝**上（P0）。
 
@@ -953,7 +976,8 @@ class Api:
                 layout, width=width, labels=bool(labels), curve=cv,
                 link_inner=link_inner, link_width=link_width,
                 bar_scale=1.0 if bar_scale is None else float(bar_scale),
-                anno=anno if isinstance(anno, dict) else (True if anno else False))
+                anno=anno if isinstance(anno, dict) else (True if anno else False),
+                items=_edit_items(code, slugcat, opts))
         except Exception as exc:                   # noqa: BLE001 - 桥接层不抛
             return {"ok": False, "error": "svg_failed", "detail": str(exc)}
         # 把本区的配色表带回去：前端「背景取色」按它生成"主体 + 每个子区域"一行；
@@ -966,6 +990,11 @@ class Api:
                    # 图上画了几座大门（V1.24：大门现在是图上的节点，`rooms` 里也含它们）
                    "gates": r.get("gates", 0),
                    "annos": r.get("annos", 0), "air": cols.get("air") or "",
+                   # 人工文本框 / 地名（P3）：画了几条 / 几条锚房间不在图上 / 哪些
+                   # 自动落位没找到空位（前端侧栏标⚠；只是提示，不改数据）
+                   "items": r.get("items", 0),
+                   "itemsHidden": r.get("itemsHidden", 0),
+                   "itemWarn": r.get("itemWarn") or [],
                    "struct": cols.get("struct") or "",
                    "groups": _color_groups(cols),
                    "regionColors": bool(r.get("region", True)),
@@ -1000,19 +1029,42 @@ class Api:
             logger.warning("editmap_get failed: %s", exc)
             return {"ok": False, "error": "editmap_failed", "detail": str(exc)}
 
-    def editmap_put(self, code: str, slugcat: str, payload: dict) -> dict:
-        """编辑器保存（P2）：只写**用户层**，只带改动过的房间。
+    def editmap_put(self, code: str, slugcat: str, payload: dict,
+                    draft: bool = False) -> dict:
+        """编辑器写（P2 / P3）：只写**用户层**，只带改动过的房间 / 条目。
 
-        不碰随包层（`data/editmaps/` 是随仓库分发的资产，要改它得走 PR）。
-        缓存不用手动清：编辑指纹会随 mtime 变，布局 / SVG 的 key 自然不同。
+        `draft=True`（编辑器默认走这条）写的是**草稿**（`<CODE>.draft.json`），
+        正式文件一个字节都不动 —— 退出时由用户决定"保存 / 不保存"。
+        两种模式都只写本机这一层，都不碰随包层（`data/editmaps/` 是随仓库分发的
+        资产，要改它得走 PR）。缓存不用手动清：指纹会随 mtime 变，key 自然不同。
         """
         from . import editmap as _editmap
 
         try:
-            return _editmap.save(code, payload or {}, slugcat or "")
+            return _editmap.save(code, payload or {}, slugcat or "", draft=bool(draft))
         except Exception as exc:                   # noqa: BLE001
             logger.warning("editmap_put failed: %s", exc)
             return {"ok": False, "error": "editmap_save_failed", "detail": str(exc)}
+
+    def editmap_commit_draft(self, code: str, slugcat: str = "") -> dict:
+        """把草稿写进正式用户层并删掉草稿（"保存并退出"）。"""
+        from . import editmap as _editmap
+
+        try:
+            return _editmap.commit_draft(code, slugcat or "")
+        except Exception as exc:                   # noqa: BLE001
+            logger.warning("editmap_commit_draft failed: %s", exc)
+            return {"ok": False, "error": "editmap_commit_failed", "detail": str(exc)}
+
+    def editmap_drop_draft(self, code: str, slugcat: str = "") -> dict:
+        """丢掉草稿（"不保存，退出"）。正式文件不动。"""
+        from . import editmap as _editmap
+
+        try:
+            return _editmap.drop_draft(code)
+        except Exception as exc:                   # noqa: BLE001
+            logger.warning("editmap_drop_draft failed: %s", exc)
+            return {"ok": False, "error": "editmap_drop_draft_failed", "detail": str(exc)}
 
     def editmap_drop(self, code: str, slugcat: str = "") -> dict:
         """丢掉本机对这一区的全部人工编辑（回到随包层 / 算法排布）。"""

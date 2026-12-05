@@ -3,7 +3,7 @@
 > **一句话**：改代码前后跑同一条命令，确认"数字没悄悄变"。
 >
 > 脚本：`build/baseline.py`　基线文件：`build/baseline/baseline.json`
-> 建立于 v1.3.3（W-09），2026-11-30。当前切片：**24 战役 / 232 区域条目 / 16 个区域指纹 / 74 个钩子**（快照锁定其中 57 个，见 §2.2）。
+> 建立于 v1.3.3（W-09），2026-11-30。当前切片：**24 战役 / 232 区域条目 / 16 个区域指纹 / 90 个钩子**（快照锁定其中 57 个，见 §2.2）。
 
 ---
 
@@ -257,6 +257,42 @@ d 由 `roomSets()` 抽样 4 个区（SU / CC / GW / MS）取真实房间名列�
 | `setStrict` | 1 | 切口径（`true` = 严格）并 `recompute()` → `true` |
 | `roomSets` | 3 | `(code, slugcat, withDetail)` → `{total, roleDrop, manualDrop, condDrop, strict, names}`；`withDetail` 另带 `shelters / gates / nbr`；无数据 → `{missing:true}` |
 | `reach` | 3 | `(code, slugcat, visited)` → A-03 闭包结果 `{mode, seeds, total, reachable, reachableUnvisited, unreachable, unreachableRooms, reachableUnvisitedRooms}`；`visited` 传 `null` 用当前存档，传数组则用它造用例；无数据 → `null` |
+
+### 3.8 区域地图人工编辑器（P2 / P3）
+
+编辑器自成一套状态（`stores/editmap.js`），钩子只驱动**数据路径**：几何走 store，
+鼠标手感留给组件 —— 手感类断言（参考线、连线跟随、框选举起的手臂）由
+`check_edit_p2.py` 用真实 `MouseEvent` 打，不从这里走捷径。
+
+| 钩子 | 形参 | 返回 / 语义 |
+|---|---|---|
+| `editOpen` | 0 | 打开编辑器（读编辑层 + 取图）→ `bool` |
+| `editState` | 0 | 快照：`active/code/role/grid/scale/rooms/edited/hidden/overlaps/selected/selection/selCount/tool/marquee/arm/commits/dirty/error/els*/elsItems/subs` |
+| `editMove` | 3 | `(name, x, y)` 按**布局单位**直接落位（不走鼠标；吸附由界面算） |
+| `editSelect` | 1 | 单选一间 |
+| `editTool` | 1 | 切工具（`move/marquee/text/hand`）→ `bool` |
+| `editSelectMany` | 2 | `(list, mode)`：`''` / `add` / `sub` |
+| `editSelBox` | 2 | 框选（SVG 坐标 `(x0,y0)-(x1,y1)`）→ 命中房号 |
+| `editBatchHidden` | 1 | 批量显隐（门自动跳过） |
+| `editAlign` | 1 | 六向对齐（`left/hcenter/right/top/vcenter/bottom`） |
+| `editDistribute` | 1 | 等距（`h` / `v`，≥3 间） |
+| `editColors` | 1 | 「颜色和连线」抽屉开合（**B3**）→ `bool`；`v-show`，读 class 才准 |
+| `editNode` | 1 | 单间几何 `{name,x,y,w,h}`（布局单位） |
+| `editToggle` | 1 | 勾掉 / 勾回一间 |
+| `editResetRoom` | 1 | 还原一间（丢掉人工坐标与显隐） |
+| `editUndo` / `editRedo` | 0 | 撤销 / 重做一步 |
+| `editSave` | 0 | 落盘（平时改动已即时保存，这条用于"再存一次"） |
+| `editScaleProbe` | 0 | 校验 `rect.hit 宽高 == w/h × scale` |
+| `editItems` | 0 | 文字快照：`{n, sel, warn, hidden, bundled, list[{id,kind,text,sub,anchor,side,dx,dy,size,show}]}`（**P3**） |
+| `editItemAdd` | 1 | 新建一条（`{kind,text,anchor,side,dx,dy,...}`）→ id |
+| `editItemUpdate` | 2 | `(id, patch)`；`patch` 里 `undefined` = 删字段（还原自动落位） |
+| `editItemMove` | 3 | `(id, dx, dy)` 写显式偏移（布局单位） |
+| `editItemAuto` | 1 | 删掉 `dx/dy/align`，回到自动落位 |
+| `editItemDel` | 1 | 删掉一条（随包层的会被拒） |
+| `editItemSelect` | 1 | 选中一条（与房间选区互斥） |
+| `editItemBox` | 1 | 文字命中矩形的**屏幕**矩形（验"渲染出来的位置"） |
+| `editDraft` | 0 | `{hasDraft, dirty, active}`：编辑期间只写草稿，正式文件不动（**P3**） |
+| `editExit` | 1 | 退出（`'save'` / `'discard'` 直接执行；不给则走真实流程 = 弹"保存 / 不保存 / 继续编辑"） |
 
 ---
 

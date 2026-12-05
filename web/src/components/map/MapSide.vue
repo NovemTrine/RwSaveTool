@@ -306,6 +306,10 @@ function toast(msg) {
 
 <template>
   <aside class="map-side" id="map-side">
+    <!-- B4：来源条 + 工具栏从画布上方搬进来了（RegionMap 用这个 slot 塞）。
+         顺序刻意放在最上面：切来源/开不可达都是"先定口径再看图"的动作。 -->
+    <slot name="top"></slot>
+
     <div v-if="markCount" class="map-marks"><span>手动标记 {{ markCount }} 间</span><button class="btn ghost" id="map-mark-reset" type="button" @click="resetMarks">还原</button></div>
 
     <div class="geo-legend">

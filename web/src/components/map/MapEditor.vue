@@ -21,8 +21,12 @@ import { useEditMap } from '../../stores/editmap.js'
 import { useMap } from '../../stores/map.js'
 import { useSession } from '../../stores/session.js'
 import { useUi } from '../../stores/ui.js'
+import { useConfig } from '../../stores/config.js'
 import { ctrlPoints, cubicD } from '../../domain/linkGeom.js'
+import { locateAll, baseOf } from '../../domain/itemGeom.js'
+import { useSideWidth } from '../../domain/sideWidth.js'
 import MapSrcBar from './MapSrcBar.vue'
+import MapColors from './MapColors.vue'
 
 const emit = defineEmits(['close'])
 
@@ -30,11 +34,17 @@ const ed = useEditMap()
 const map = useMap()
 const session = useSession()
 const ui = useUi()
+const config = useConfig()
 
 const stage = ref(null)
 const svgHost = ref(null)
+const colorsRef = ref(null)
+const sideRef = ref(null)
 const query = ref('')
 const gridInput = ref(1)
+/* 「颜色和连线」抽屉（B3）：配色 / 线宽 / 背景取色从地图页的「设置」迁到这里。
+   默认收起 —— 展开后它比房间清单还高，摆位时挡住清单更烦。 */
+const colorsOpen = ref(false)
 /* 网格只进会话：它是"看一眼尺度"的辅助，不是区域数据的一部分，
    所以不写 `config.ui`（`grid` 步长才落盘）。 */
 const showGrid = ref(true)
@@ -55,8 +65,25 @@ let dragPos = new Map()
 /* 房号 → 与它相连的连线元素（拖动时要重算这些 path 的 `d`）。
    每条边可能被切成多段（室内/室外），所以是数组；`primary` 是带端点的第一段。 */
 let linkIndex = new Map()
+/* 文本框 / 地名（P3）：`id → <g class="it">` 与 `id → 落点`（布局坐标）。
+   落点用 `itemGeom.locateAll` 现算而不是读 DOM —— 拖动要的是 layout 坐标，
+   从 SVG 反推要再减 pad 除 scale，多一次舍入就多一分"拖完跳一下"。 */
+let itemEls = new Map()
+let itemSpots = new Map()
+let itemDrag = null
 const pctText = ref('100%')
 const dragging = ref('')
+
+/* 右栏宽度（B4）：与地图页同一套逻辑，但**分开存**（`editSideW`）——
+   这边是"工具 + 房间清单"，那边是"图例 + 统计"，最优宽度本来就不一样。 */
+const {
+  w: sideW,
+  style: sideStyle,
+  dragging: sideDrag,
+  onDown: onSideDown,
+  onKey: onSideKey,
+  reset: onSideReset
+} = useSideWidth(config, 'editSideW', { sideEl: sideRef })
 
 const SNAP_PX = 6
 const DRAG_MIN = 3
@@ -65,7 +92,7 @@ const DRAG_MIN = 3
 const TOOLS = [
   { id: 'move', key: 'V', label: '移动', hint: '左键选房间并拖动摆位（V）' },
   { id: 'marquee', key: 'M', label: '选框', hint: '框选房间（M）· 相交即选中 · Shift 追加 / Alt 减选' },
-  { id: 'text', key: 'T', label: '文本框', hint: '文本框与地名（P3，尚未开放）', soon: true },
+  { id: 'text', key: 'T', label: '文本框', hint: '点空白放文本框，点房间则绑在它边上（T）· 双击改字' },
   { id: 'hand', key: 'H', label: '抓手', hint: '左键拖动画布（H）· 右键随时都能平移' }
 ]
 /* 工具状态在 store 里（`ed.tool`）：回归脚本要同步读它，读 DOM class 会慢一帧。 */
@@ -490,6 +517,15 @@ function fit() {
   applyVB()
 }
 
+/* 背景取色要打在**编辑器这张** SVG 上：`map.applyBgDom()` 只改每间房 `<g>` 的两个
+   CSS 变量，0 请求。传 `currentBg()` 而不是让 store 读配置，是因为面板里可能正在
+   拖取色器（还没落盘），读配置会拿到上一版，表现为"拖了没反应"。 */
+function applyEditorBg() {
+  if (!svgEl) return
+  const ov = colorsRef.value ? colorsRef.value.currentBg() : null
+  map.applyBgDom(svgEl, ov)
+}
+
 function zoomAt(px, py, f) {
   if (!svgEl) return
   const s = stageSize()
@@ -532,7 +568,35 @@ function paintMarks() {
     g.classList.toggle('is-edited', !!ed.userRooms[nm])
     g.classList.toggle('is-sel', !!sel[nm])
   })
+  /* 文字选中态走 class（`.it.is-sel .it-hit` 描边）：零额外几何，
+     拖动时 `<g transform>` 一动，选中框自然跟着走。 */
+  itemEls.forEach((g, id) => {
+    g.classList.toggle('is-sel', id === ed.selectedItem)
+    g.classList.toggle('is-warn', ed.itemWarn.indexOf(id) >= 0)
+    /* 锚房间被勾掉（编辑器里仍画着它，只是淡了）：文字**不删**、也跟着淡。
+       为什么不直接不画：编辑器必须能把它点回来；真正的"不画"发生在普通地图上
+       —— 那边锚房间根本不在布局里，后端按 `itemsHidden` 计数后跳过。 */
+    const it = ed.itemById(id)
+    const an = it ? String(it.anchor || '').toUpperCase() : ''
+    g.classList.toggle('is-muted', !!an && !!hid[an])
+  })
   syncArm()
+}
+
+/* 建文字索引：`<g class="it" data-item>` + 落点（layout）。
+   落点每张图重算一次（条目数量级是几十，不是几百），拖动时直接用。 */
+function buildItemIndex() {
+  itemEls = new Map()
+  itemSpots = new Map()
+  if (!svgEl) return
+  svgEl.querySelectorAll('g.it[data-item]').forEach((g) => {
+    itemEls.set(String(g.getAttribute('data-item') || ''), g)
+  })
+  const rects = {}
+  ed.nodes.forEach((n) => { rects[n.name] = [n.x, n.y, n.w, n.h] })
+  if (!ed.scale) return
+  const res = locateAll(ed.items, rects, ed.scale)
+  res.spots.forEach((sp) => { itemSpots.set(sp.id, sp) })
 }
 
 function adoptSvg(keep) {
@@ -553,11 +617,17 @@ function adoptSvg(keep) {
   }
   if (keep && baseW) applyVB()
   else fit()
-  paintMarks()
-  /* 换了一张新 SVG：覆盖层与索引都跟着重建（旧 DOM 已随 v-html 消失）。 */
+  /* 换了一张新 SVG：覆盖层与索引都跟着重建（旧 DOM 已随 v-html 消失）。
+     `paintMarks()` **必须**在 `buildItemIndex()` 之后 —— 它给文字打选中/淡出标记，
+     而换图之后 `itemEls` 里还指着上一张 DOM 的节点（改它们的 class 没有任何效果）。 */
   buildOverlay()
   buildLinkIndex()
   buildDoorIndex()
+  buildItemIndex()
+  paintMarks()
+  /* 新 SVG 里没有面板上"还没落盘"的背景覆盖（后端只认配置），补一次；
+     否则拖完房间一重画，刚调好的底色就跳回自动。 */
+  applyEditorBg()
 }
 
 watch(() => ed.seq, async () => {
@@ -565,7 +635,7 @@ watch(() => ed.seq, async () => {
   adoptSvg(ed.keepView)
 })
 
-watch(() => [ed.selected, ed.selection, ed.hiddenList, ed.userRooms], () => {
+watch(() => [ed.selected, ed.selection, ed.selectedItem, ed.hiddenList, ed.userRooms], () => {
   if (armed.value && !ed.selection.length) armed.value = false
   paintMarks()
 })
@@ -673,6 +743,133 @@ function roomAt(target) {
     t = t.parentNode
   }
   return ''
+}
+
+/* ---------------- 文本框 / 地名（P3） ----------------
+ *
+ * 三条分工，与后端 `regmap/items.py` 对齐（公式在 `domain/itemGeom.js`，有对拍）：
+ *   · **落点**由 store 里的数据算（`itemSpots`），不读 DOM；
+ *   · **拖动**只改 `<g transform>`（零请求），松手才写成显式的 `dx/dy`；
+ *   · 写成显式之后后端就**不再避让**，所以"还原成自动落位"是一个独立动作（`autoItem`）。
+ */
+
+function itemAt(target) {
+  let t = target
+  while (t && t !== stage.value) {
+    if (t.getAttribute && t.getAttribute('data-item')) {
+      return String(t.getAttribute('data-item'))
+    }
+    t = t.parentNode
+  }
+  return ''
+}
+
+/* 点在哪条边外面最近 —— 新建"绑房间的注释"时用它定 side（人不会想再选一次）。 */
+function nearestSide(n, lx, ly) {
+  const d = [
+    ['top', Math.abs(ly - n.y)],
+    ['bottom', Math.abs(ly - (n.y + n.h))],
+    ['left', Math.abs(lx - n.x)],
+    ['right', Math.abs(lx - (n.x + n.w))]
+  ]
+  d.sort((a, b) => a[1] - b[1])
+  return d[0][0]
+}
+
+/* 屏幕点 → 布局坐标（与 `svgX/svgY` 互为逆运算）。 */
+function layoutPoint(ev) {
+  const p = svgPoint(ev)
+  return {
+    x: (p.x - ed.pad) / Math.max(1e-9, ed.scale) + (ed.origin[0] || 0),
+    y: (p.y - ed.pad) / Math.max(1e-9, ed.scale) + (ed.origin[1] || 0)
+  }
+}
+
+function startItemDrag(ev, id) {
+  const it = ed.itemById(id)
+  if (!it) return
+  const sp = itemSpots.get(id)
+  const anchor = String(it.anchor || '').trim().toUpperCase()
+  const rect = anchor ? ed.nodeMap[anchor] : null
+  const base = rect ? baseOf([rect.x, rect.y, rect.w, rect.h], it.side || 'top') : null
+  itemDrag = {
+    id,
+    el: itemEls.get(id),
+    sx: ev.clientX,
+    sy: ev.clientY,
+    /* 起点位置：自动落位的条目**没有** dx/dy，但它现在确实画在某处（扫出来的空位）。
+       拿 `sp.x/sp.y` 当起点，松手时反解成显式偏移 —— 直接按 dx=0 起算会跳一下。 */
+    x0: sp ? sp.x : (Number(it.dx) || 0),
+    y0: sp ? sp.y : (Number(it.dy) || 0),
+    base,
+    dx: 0,
+    dy: 0,
+    moved: false
+  }
+}
+
+function moveItemDrag(ev) {
+  const d = itemDrag
+  if (!d) return
+  const dx = ev.clientX - d.sx
+  const dy = ev.clientY - d.sy
+  if (!d.moved && Math.abs(dx) + Math.abs(dy) < DRAG_MIN) return
+  d.moved = true
+  const per = layoutPerScreen()
+  d.dx = dx * per
+  d.dy = dy * per
+  const it = ed.itemById(d.id)
+  dragging.value = it ? String(it.text || '').slice(0, 24) : d.id
+  if (d.el) {
+    d.el.setAttribute('transform',
+      'translate(' + (d.dx * ed.scale).toFixed(2) + ' ' + (d.dy * ed.scale).toFixed(2) + ')')
+  }
+}
+
+function endItemDrag() {
+  const d = itemDrag
+  itemDrag = null
+  dragging.value = ''
+  if (!d) return
+  if (!d.moved || (Math.abs(d.dx) < 1e-6 && Math.abs(d.dy) < 1e-6)) {
+    if (d.el) d.el.removeAttribute('transform')
+    return
+  }
+  const nx = d.x0 + d.dx
+  const ny = d.y0 + d.dy
+  /* 有锚点就存**相对锚房间**的偏移；自由文本存绝对坐标。
+     这里算出来的 dx/dy 与后端 `place()` 的读法必须一致（对拍守着）。 */
+  const ndx = d.base ? nx - d.base.x : nx
+  const ndy = d.base ? ny - d.base.y : ny
+  /* 与房间拖动同一条纪律：**不**先摘 transform，等新图替换 DOM（否则会弹回原位再跳过来）。 */
+  const job = ed.moveItem(d.id, ndx, ndy)
+  Promise.resolve(job).then((ok) => {
+    if (ok !== false) return
+    if (d.el) d.el.removeAttribute('transform')
+  })
+}
+
+const itemTextEl = ref(null)
+
+/* 新建：点在房间上就绑房间（自动挑最近的边），点空白就是自由文本框。 */
+async function createItemAt(ev) {
+  const p = layoutPoint(ev)
+  const nm = roomAt(ev.target)
+  let id = ''
+  if (nm && ed.nodeMap[nm]) {
+    const n = ed.nodeMap[nm]
+    id = await ed.addItem({
+      kind: 'text', text: '文字', anchor: nm, side: nearestSide(n, p.x, p.y)
+    })
+  } else {
+    id = await ed.addItem({ kind: 'text', text: '文字', anchor: null, dx: p.x, dy: p.y })
+  }
+  await nextTick()
+  if (itemTextEl.value) {
+    itemTextEl.value.focus()
+    itemTextEl.value.select()
+  }
+  return id
 }
 
 /* ---------------- 选区 / 拖动（B2：工具 + 多选） ---------------- */
@@ -820,6 +1017,20 @@ function onDown(ev) {
     return
   }
 
+  /* 文字优先于房间：一条地名常常压在房间边缘上，先判房间就永远拖不动它。 */
+  const iid = itemAt(ev.target)
+  if (iid) {
+    ev.preventDefault()
+    ed.selectItem(iid)
+    startItemDrag(ev, iid)
+    return
+  }
+  if (tool.value === 'text') {
+    ev.preventDefault()
+    createItemAt(ev)
+    return
+  }
+
   const nm = roomAt(ev.target)
 
   if (tool.value === 'marquee') {
@@ -871,6 +1082,7 @@ function onMove(ev) {
     return
   }
   if (marq) { moveMarquee(ev); return }
+  if (itemDrag) { moveItemDrag(ev); return }
   if (!drag) return
 
   const dx = ev.clientX - drag.sx
@@ -925,6 +1137,7 @@ function clearPreview(d) {
 function onUp() {
   if (stage.value) stage.value.classList.remove('panning')
   if (marq) { endMarquee(); return }
+  if (itemDrag) { endItemDrag(); pan = null; return }
   setGuides(null, null)
   dragging.value = ''
   const d = drag
@@ -964,15 +1177,115 @@ function onUp() {
   })
 }
 
-function onDblClick(ev) {
+async function onDblClick(ev) {
   const t = ev.target
   if (t && t.closest && t.closest('.ed-batch, .ed-zoom')) return
+  const iid = itemAt(ev.target)
+  if (iid) {
+    ed.selectItem(iid)
+    await nextTick()
+    if (itemTextEl.value) {
+      itemTextEl.value.focus()
+      itemTextEl.value.select()
+    }
+    return
+  }
   if (roomAt(ev.target)) return
   fit()
 }
 
 function onResize() {
   if (baseW && Math.abs(vb.w - baseW) < 0.5) fit()
+}
+
+/* 拖右栏分隔条不触发 window.resize —— 画布变窄后 viewBox 必须跟着重算，
+   否则右侧会露一条黑边（与 MapStage 同一个理由）。 */
+let ro = null
+
+/* ---------------- 文本框 / 地名：侧栏（P3） ---------------- */
+
+const itemsOpen = ref(false)
+const itemSel = computed(() => (ed.selectedItem ? ed.itemById(ed.selectedItem) : null))
+/* 子区域下拉：从房间的 `sub` 去重（`render()` 里保留了这个字段，见 store 注释）。 */
+const subOptions = computed(() => {
+  const seen = {}
+  const out = []
+  ed.nodes.forEach((x) => {
+    const sub = String(x.sub || '')
+    if (sub && !seen[sub]) { seen[sub] = 1; out.push(sub) }
+  })
+  return out.sort((a, b) => a.localeCompare(b))
+})
+const itemHasOffset = computed(() => {
+  const it = itemSel.value
+  return !!it && (('dx' in it) || ('dy' in it))
+})
+const itemSizeVal = computed(() => {
+  const it = itemSel.value
+  if (!it) return 0
+  return Number(it.size) || (it.kind === 'subLabel' ? 13 : 12)
+})
+
+function pickItem(id) {
+  itemsOpen.value = true
+  ed.selectItem(id)
+}
+
+/* 表单改动一律走这里：`undefined` 表示"删掉这个字段"（回到缺省语义）。 */
+function applyItem(patch) {
+  if (!itemSel.value) return false
+  return ed.updateItem(itemSel.value.id, patch)
+}
+
+/* 换锚房间：切到自由位置时要**带上当前落点**，否则文字会跳到画布原点。
+   切回绑房间则顺手清掉偏移 —— 回到自动落位是最符合直觉的起点。 */
+function applyAnchor(name) {
+  const it = itemSel.value
+  if (!it) return
+  const nm = String(name || '').trim().toUpperCase()
+  if (!nm) {
+    const sp = itemSpots.get(it.id)
+    return ed.updateItem(it.id, {
+      anchor: undefined, dx: sp ? sp.x : (Number(it.dx) || 0),
+      dy: sp ? sp.y : (Number(it.dy) || 0)
+    })
+  }
+  return ed.updateItem(it.id, { anchor: nm, dx: undefined, dy: undefined })
+}
+
+async function addFreeItem(kind) {
+  itemsOpen.value = true
+  if (kind === 'subLabel') return addSubLabel()
+  /* 放在当前视口中心：放画布原点多半在屏幕外，人会以为"没加上"。 */
+  const s = stageSize()
+  const lx = (vb.x + vb.w / 2 - ed.pad) / Math.max(1e-9, ed.scale) + (ed.origin[0] || 0)
+  const ly = (vb.y + vb.h / 2 - ed.pad) / Math.max(1e-9, ed.scale) + (ed.origin[1] || 0)
+  const id = await ed.addItem({ kind: 'text', text: '文字', anchor: null, dx: lx, dy: ly })
+  await nextTick()
+  if (itemTextEl.value) { itemTextEl.value.focus(); itemTextEl.value.select() }
+  return id
+}
+
+/* 地名：子区域名 + 锚到该子区域的第一间房（`side: top`）。
+   数据里有子区域才知道锚谁；没有就直说，别造一个空地名。 */
+async function addSubLabel() {
+  const subs = subOptions.value
+  if (!subs.length) {
+    ui.showToast('这个区域没有子区域数据，先用「+ 文本框」')
+    return ''
+  }
+  const sub = (itemSel.value && itemSel.value.sub) || subs[0]
+  const host = ed.nodes.find((x) => String(x.sub || '') === sub)
+  if (!host) {
+    ui.showToast('没找到属于「' + sub + '」的房间')
+    return ''
+  }
+  const id = await ed.addItem({
+    kind: 'subLabel', sub, text: sub, anchor: host.name, side: 'top'
+  })
+  await nextTick()
+  if (itemTextEl.value) { itemTextEl.value.focus(); itemTextEl.value.select() }
+  return id
 }
 
 /* ---------------- 侧栏动作 ---------------- */
@@ -1028,13 +1341,31 @@ const KEY_TOOL = { v: 'move', m: 'marquee', h: 'hand', t: 'text' }
 function onKey(ev) {
   if (!ed.active) return
   const tag = String((ev.target && ev.target.tagName) || '').toLowerCase()
-  if (tag === 'input' || tag === 'textarea' || tag === 'select') return
-  if (ev.ctrlKey || ev.metaKey || ev.altKey) return
+  const inField = tag === 'input' || tag === 'textarea' || tag === 'select'
+  const mod = ev.ctrlKey || ev.metaKey
   const k = String(ev.key || '').toLowerCase()
+
+  /* Ctrl/Cmd + Z / Y / S。
+     `S` 在输入框里也要拦（浏览器另存为对话框会盖住整个编辑器）；
+     `Z/Y` 在输入框里**不拦** —— 那里用户要撤的是刚打的字，交给浏览器原生撤销。 */
+  if (mod && !ev.altKey) {
+    if (k === 's') { ev.preventDefault(); doSave(); return }
+    if (inField) return
+    if (k === 'z' && !ev.shiftKey) { ev.preventDefault(); doUndo(); return }
+    if (k === 'y' || (k === 'z' && ev.shiftKey)) { ev.preventDefault(); doRedo(); return }
+    return
+  }
+  if (ev.altKey || mod) return
+  if (inField) return
   if (KEY_TOOL[k]) {
     ev.preventDefault()
     pickTool(KEY_TOOL[k])
-    if (KEY_TOOL[k] === 'text') ui.showToast('文本框（P3）还没开放')
+    return
+  }
+  /* 只删文字，不删房间：房间的"消失"是勾显隐，Delete 删房间会让人以为数据没了。 */
+  if ((k === 'delete' || k === 'backspace') && ed.selectedItem) {
+    ev.preventDefault()
+    ed.removeItem(ed.selectedItem)
     return
   }
   if (k === 'escape') {
@@ -1042,6 +1373,7 @@ function onKey(ev) {
     if (marq) endMarquee()
     armed.value = false
     syncArm()
+    ed.selectItem('')
     ed.setSelected('')
   }
 }
@@ -1070,10 +1402,11 @@ async function doSave() {
   await ed.save()
 }
 
-function close() {
-  const changed = ed.close()
-  if (changed) ui.showToast('已退出编辑（改动已即时保存）')
-  emit('close')
+/* 退出：先问"保存吗"（三选：保存 / 不保存 / 继续编辑）。
+   `ed.exit()` 返回 false = 用户选了"继续编辑"，这时**不能**关掉编辑器。 */
+async function close() {
+  const ok = await ed.exit()
+  if (ok) emit('close')
 }
 
 function pickRow(n, ev) {
@@ -1086,18 +1419,24 @@ function pickRow(n, ev) {
 
 onMounted(() => {
   window.addEventListener('resize', onResize)
+  if (stage.value && typeof ResizeObserver === 'function') {
+    ro = new ResizeObserver(() => onResize())
+    ro.observe(stage.value)
+  }
   window.addEventListener('mousemove', onMove)
   window.addEventListener('mouseup', onUp)
   window.addEventListener('keydown', onKey)
 })
 
 onBeforeUnmount(() => {
+  if (ro) { ro.disconnect(); ro = null }
   window.removeEventListener('resize', onResize)
   window.removeEventListener('mousemove', onMove)
   window.removeEventListener('mouseup', onUp)
   window.removeEventListener('keydown', onKey)
   if (srcTimer) clearTimeout(srcTimer)
-  if (ed.active) ed.close()
+  /* 卸载时不弹窗（来不及交互），草稿留在磁盘上，下次打开自动恢复。 */
+  if (ed.active) ed._closeNow()
 })
 
 defineExpose({ fit, focusRoom, svgEl: () => svgEl })
@@ -1127,7 +1466,12 @@ defineExpose({ fit, focusRoom, svgEl: () => svgEl })
         显示
       </label>
       <span class="ed-stat" id="ed-stat">
-        {{ editedCount }} 间人工 · {{ hiddenCount }} 间不显示<template v-if="ed.overlaps"> · <i class="warn">{{ ed.overlaps }} 处重叠</i></template>
+        {{ editedCount }} 间人工 · {{ hiddenCount }} 间不显示<template v-if="ed.items.length"> · {{ ed.items.length }} 条文字</template><template v-if="ed.overlaps"> · <i class="warn">{{ ed.overlaps }} 处重叠</i></template>
+      </span>
+      <!-- 编辑期间只写草稿，退出时才落正式文件。这个标记就是为了让人**知道**这件事，
+           而不是以为"点过保存了"（顶栏右侧的「保存」按钮才是真落盘）。 -->
+      <span v-if="ed.hasDraft" class="ed-stat ed-draft" id="ed-draft" title="改动已存在草稿里，退出时会问你要不要保存到编辑文件">
+        未保存
       </span>
       <span v-if="ed.selCount > 1" class="ed-stat ed-selcount" id="ed-selcount">已选 {{ ed.selCount }} 间</span>
       <span class="ed-line"></span>
@@ -1148,12 +1492,12 @@ defineExpose({ fit, focusRoom, svgEl: () => svgEl })
           :id="'ed-tool-' + t.id"
           :key="t.id"
           class="ed-tool"
-          :class="{ on: tool === t.id, soon: t.soon }"
+          :class="{ on: tool === t.id }"
           type="button"
           :title="t.hint"
           :aria-pressed="tool === t.id ? 'true' : 'false'"
           :data-tool="t.id"
-          @click="t.soon ? ui.showToast('文本框（P3）还没开放') : pickTool(t.id)"
+          @click="pickTool(t.id)"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path v-if="t.id === 'move'" d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" />
@@ -1209,11 +1553,178 @@ defineExpose({ fit, focusRoom, svgEl: () => svgEl })
         <div v-if="dragging" class="ed-dragtag">{{ dragging }}</div>
       </div>
 
-      <div class="ed-side">
+      <div
+        class="side-split ed-split"
+        id="ed-split"
+        role="separator"
+        aria-orientation="vertical"
+        :aria-valuenow="sideW || 0"
+        :aria-valuemin="240"
+        tabindex="0"
+        title="拖动调整右栏宽度（双击复原 · 方向键微调）"
+        :class="{ on: sideDrag }"
+        @pointerdown="onSideDown"
+        @dblclick="onSideReset"
+        @keydown="onSideKey"
+      ></div>
+
+      <div class="ed-side" ref="sideRef" :style="sideStyle">
         <div class="ed-side-head">
           <span>房间（{{ ed.nodes.length }}）</span>
           <input id="ed-search" v-model="query" type="search" placeholder="筛选房号…">
         </div>
+
+        <!-- B3：「颜色和连线」—— 配色 / 线宽 / 背景取色从地图页「设置」迁过来。
+             收起时只剩一行标题，不抢房间清单的高度。 -->
+        <div class="ed-colors" id="ed-colors" :class="{ open: colorsOpen }">
+          <button
+            class="ed-colors-head"
+            id="ed-colors-toggle"
+            type="button"
+            :aria-expanded="colorsOpen ? 'true' : 'false'"
+            @click="colorsOpen = !colorsOpen"
+          >
+            <i class="ed-caret">▸</i>
+            <span>颜色和连线</span>
+            <i class="ed-colors-hint">{{ colorsOpen ? '收起' : '配色 · 线宽 · 背景取色' }}</i>
+          </button>
+          <MapColors
+            v-show="colorsOpen"
+            ref="colorsRef"
+            :open="colorsOpen"
+            :apply-bg="applyEditorBg"
+          />
+        </div>
+
+        <!-- P3：「文本与地名」。与「颜色和连线」同款折叠条 —— 两者都是"选了才占地方"，
+             房间清单必须一直露着（摆位要对照清单点房间）。 -->
+        <div class="ed-items" id="ed-items" :class="{ open: itemsOpen }">
+          <button
+            class="ed-colors-head"
+            id="ed-items-toggle"
+            type="button"
+            :aria-expanded="itemsOpen ? 'true' : 'false'"
+            @click="itemsOpen = !itemsOpen"
+          >
+            <i class="ed-caret">▸</i>
+            <span>文本与地名</span>
+            <i class="ed-colors-hint">
+              {{ ed.items.length }} 条<template v-if="ed.itemsHidden"> · {{ ed.itemsHidden }} 条锚房间不显示</template>
+            </i>
+          </button>
+          <div v-show="itemsOpen" class="ed-items-body" id="ed-items-body">
+            <div class="ed-items-bar">
+              <button id="ed-item-add-text" type="button" title="在当前视口中央放一个自由文本框" @click="addFreeItem('text')">+ 文本框</button>
+              <button id="ed-item-add-sub" type="button" title="给子区域加一个人工地名（锚在该子区域的第一间房）" @click="addFreeItem('subLabel')">+ 地名</button>
+            </div>
+            <div class="ed-items-list" id="ed-items-list">
+              <div
+                v-for="it in ed.items"
+                :key="it.id"
+                class="ed-item-row"
+                :class="{ on: it.id === ed.selectedItem, warn: ed.itemWarn.indexOf(it.id) >= 0 }"
+                :data-item-row="it.id"
+                @click="pickItem(it.id)"
+              >
+                <i class="ed-item-kind" :class="it.kind">{{ it.kind === 'subLabel' ? '名' : '文' }}</i>
+                <span class="ed-item-text">{{ it.text || '（空）' }}</span>
+                <i v-if="it.anchor" class="ed-item-anchor">{{ it.anchor }}</i>
+                <i
+                  v-if="ed.itemWarn.indexOf(it.id) >= 0"
+                  class="ed-item-warn"
+                  title="自动落位没找到空位，先放在房间边上（不阻止保存）"
+                >!</i>
+              </div>
+              <div v-if="!ed.items.length" class="ed-empty">还没有文本框或地名</div>
+            </div>
+
+            <div v-if="itemSel" class="ed-item-form" id="ed-item-form">
+              <label class="ed-fi">
+                <span>类型</span>
+                <select id="ed-item-kind" :value="itemSel.kind" @change="applyItem({ kind: $event.target.value })">
+                  <option value="text">文本框</option>
+                  <option value="subLabel">子区域地名</option>
+                </select>
+              </label>
+              <label v-if="itemSel.kind === 'subLabel'" class="ed-fi">
+                <span>子区域</span>
+                <select id="ed-item-sub" :value="itemSel.sub || ''" @change="applyItem({ sub: $event.target.value })">
+                  <option value="">（未指定）</option>
+                  <option v-for="g in subOptions" :key="g" :value="g">{{ g }}</option>
+                </select>
+              </label>
+              <label class="ed-fi">
+                <span>字号</span>
+                <input
+                  id="ed-item-size"
+                  type="number"
+                  min="4"
+                  max="96"
+                  step="1"
+                  :value="itemSizeVal"
+                  @change="applyItem({ size: Number($event.target.value) })"
+                >
+              </label>
+              <label class="ed-fi">
+                <span>字体</span>
+                <select id="ed-item-font" :value="itemSel.font || ''" @change="applyItem({ font: $event.target.value || undefined })">
+                  <option value="">默认</option>
+                  <option value="Rodondo">Rodondo</option>
+                </select>
+              </label>
+              <label class="ed-fi ed-fi-wide">
+                <span>文字</span>
+                <textarea
+                  id="ed-item-text"
+                  ref="itemTextEl"
+                  rows="2"
+                  :value="itemSel.text"
+                  placeholder="写点什么（回车确认）"
+                  @change="applyItem({ text: $event.target.value })"
+                  @keydown.enter.prevent="$event.target.blur()"
+                ></textarea>
+              </label>
+              <label class="ed-fi ed-fi-wide">
+                <span>锚房间</span>
+                <select id="ed-item-anchor" :value="itemSel.anchor || ''" @change="applyAnchor($event.target.value)">
+                  <option value="">（自由位置）</option>
+                  <option v-for="nm in ed.nodes" :key="nm.name" :value="nm.name">{{ nm.name }}</option>
+                </select>
+              </label>
+              <label v-if="itemSel.anchor" class="ed-fi">
+                <span>方位</span>
+                <select id="ed-item-side" :value="itemSel.side || 'top'" @change="applyItem({ side: $event.target.value })">
+                  <option value="top">上</option>
+                  <option value="bottom">下</option>
+                  <option value="left">左</option>
+                  <option value="right">右</option>
+                </select>
+              </label>
+              <div class="ed-item-acts">
+                <button
+                  id="ed-item-auto"
+                  type="button"
+                  :disabled="!itemHasOffset || !itemSel.anchor"
+                  title="删掉手动偏移，回到「房间边上自动找空位」"
+                  @click="ed.autoItem(itemSel.id)"
+                >自动落位</button>
+                <button
+                  id="ed-item-del"
+                  type="button"
+                  :disabled="ed.isBundledItem(itemSel.id)"
+                  :title="ed.isBundledItem(itemSel.id)
+                    ? '这条来自随包层，只能改或隐藏，删不掉'
+                    : '删掉这条（Delete）'"
+                  @click="ed.removeItem(itemSel.id)"
+                >删除</button>
+              </div>
+              <div v-if="itemSel.anchor && ed.hiddenSet[itemSel.anchor]" class="ed-item-note">
+                锚房间「{{ itemSel.anchor }}」当前不显示，所以这条也暂时不画 —— 文字本身没丢。
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div class="ed-tipbar">{{ hintText }}</div>
         <div class="ed-list" id="ed-list">
           <div

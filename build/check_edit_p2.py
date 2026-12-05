@@ -4,7 +4,7 @@
     set WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--no-sandbox   (仅本机渲染器沙箱问题时需要)
     .venv/Scripts/python.exe build/check_edit_p2.py
 
-验的是**数据路径**，不是鼠标手感：
+验的是**数据路径**，不是鼠标手感（B4 起也验右栏宽度与画布宽高比）：
     1. 「编辑地图」入口能进能出，编辑器里**所有**房间都在（含被勾掉的）
     2. 布局单位 ↔ SVG 像素的换算自洽（`nodes[].w × scale == rect.hit 的 width`）
     3. 拖动 → 落盘 → 重画：坐标真的进了 JSON，连线/房间数不变
@@ -450,6 +450,213 @@ JSON.stringify((function(){
 })())
 """
 
+"""B3 探针（分步）：编辑器右栏的「颜色和连线」。
+
+为什么要分四步、每步之间 `sleep`：面板是 Vue 渲染的，`input`/`dblclick` 派发之后
+DOM 要等 nextTick 才更新 —— 在同一段同步 JS 里读 `.rp-off` 标记，读到的永远是**上一帧**
+（踩过：明明改了两项，标记数却是 0，看起来像"改色没生效"）。
+
+四步：
+  A. 结构：抽屉默认收起 → 展开后 16 色块 / 6 滑杆 / 背景取色 / 只剩「还原本区配色」；
+  B. 改 `c` 与 `sheet` → 两个 CSS 变量当场变、两个「改」标记；
+  C. 双击 `sheet` 色块 → 只这一项回自动（变量回默认值、标记剩 1 个，`c` 还在）；
+  D. 「还原本区配色」→ 整区清空（`--rg-c` 被移除、标记 0、房间仍有派生 `--rg-cg`）。
+
+变量都从 `#geo-wrap` 读：编辑器是它的子节点，色卡写在 wrap 上再继承进画布 ——
+写"编辑器自己的根"会让关掉编辑器后地图页的颜色回到旧值。
+"""
+B3_STRUCT_JS = """
+JSON.stringify((function(){
+  var box=document.getElementById('ed-colors');
+  var body=document.getElementById('ed-colors-body');
+  if(!box||!body) return {err:'no panel'};
+  return {open:box.classList.contains('open'),
+    items:body.querySelectorAll('#geo-pal-grid .rp-item').length,
+    sliders:body.querySelectorAll('#geo-curve input[type=range]').length,
+    bgRows:body.querySelectorAll('#geo-bg .gb-row').length,
+    presets:[].slice.call(body.querySelectorAll('[data-rgpreset]')).map(function(b){
+      return b.textContent.trim();})};
+})())
+"""
+
+"""B/C/D 共用：读变量 + 「改」标记 + 派生色房间数。"""
+B3_READ_JS = """
+JSON.stringify((function(){
+  var wrap=document.getElementById('geo-wrap');
+  var body=document.getElementById('ed-colors-body');
+  function gv(k){return getComputedStyle(wrap).getPropertyValue('--rg-'+k).trim();}
+  var cg={},n=0;
+  [].slice.call(document.querySelectorAll('#geo-edit-stage .rm[data-sub]')).forEach(function(e){
+    var v=getComputedStyle(e).getPropertyValue('--rg-cg').trim();
+    if(v){cg[v]=1;n++;}
+  });
+  return {c:gv('c'), sheet:gv('sheet'),
+    lit:body?body.querySelectorAll('.rp-off').length:-1, cgRooms:n};
+})())
+"""
+
+B3_SET_JS = """
+JSON.stringify((function(){
+  var body=document.getElementById('ed-colors-body');
+  function inp(k){return body.querySelector('#geo-pal-grid input[data-rgk="'+k+'"]');}
+  function set(el,v){
+    el.value=v; v=el.value;
+    el.dispatchEvent(new Event('input',{bubbles:true}));
+    el.dispatchEvent(new Event('change',{bubbles:true}));
+    return v;
+  }
+  var ci=inp('c'), si=inp('sheet');
+  if(!ci||!si) return {err:'no inputs'};
+  return {wantC:set(ci,'#3A6B8F'), wantS:set(si,'#5C3A8F')};
+})())
+"""
+
+B3_DBL_JS = """
+JSON.stringify((function(){
+  var body=document.getElementById('ed-colors-body');
+  var si=body.querySelector('#geo-pal-grid input[data-rgk="sheet"]');
+  if(!si) return {err:'no sheet input'};
+  si.parentNode.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true}));
+  return {ok:true};
+})())
+"""
+
+B3_RESET_JS = """
+JSON.stringify((function(){
+  var b=document.getElementById('ed-pal-reset');
+  if(!b) return {err:'no reset'};
+  b.click();
+  return {ok:true};
+})())
+"""
+
+B3_BG_JS = """
+JSON.stringify((function(){
+  var svg=document.querySelector('#geo-edit-stage svg.ed-svg');
+  if(!svg) return {err:'no svg'};
+  svg.__probe=1;
+  var rms=[].slice.call(svg.querySelectorAll('.rm[data-sub]'));
+  var main=rms.filter(function(e){return (e.getAttribute('data-sub')||'')==='';});
+  var sub=rms.filter(function(e){return (e.getAttribute('data-sub')||'')!=='';});
+  if(!main.length) return {err:'no main group'};
+  function air(e){return getComputedStyle(e).getPropertyValue('--rg-air').trim();}
+  function rectOf(){var r=svg.querySelector('.rm rect');return r?r.getAttribute('x')+' '+r.getAttribute('y'):'';}
+  var before={air:air(main[0]), sub:sub.length?air(sub[0]):'', rect:rectOf()};
+  var bi=document.getElementById('gc-bg');
+  if(!bi) return {err:'no bg input'};
+  bi.value='#2E7D6B';
+  var want=bi.value;
+  bi.dispatchEvent(new Event('input',{bubbles:true}));
+  bi.dispatchEvent(new Event('change',{bubbles:true}));
+  var after={air:air(main[0]), sub:sub.length?air(sub[0]):'', rect:rectOf()};
+  var sameSvg=(svg.__probe===1 && document.querySelector('#geo-edit-stage svg')===svg);
+  var br=document.getElementById('geo-bg-reset');
+  if(br) br.click();
+  return {want:want, subN:sub.length, before:before, after:after, sameSvg:sameSvg};
+})())
+"""
+
+"""P3 探针：读一条文字的状态（id 留空则取列表第一条）。
+
+返回的 `bx/by` 是 `.it-hit` 的**屏幕**左上角 —— 拖动前后比它，才能证明
+"画的图形真的挪了"，而不是"数据里的 dx 变了但重画没跟上"。
+"""
+P3_STATE_JS = """
+JSON.stringify((function(){
+  var T=window.__rwTest, it=T.editItems();
+  var id=__ID__;
+  if(!id){ id=((it.list[0]||{}).id||''); }
+  var rec={};
+  (it.list||[]).forEach(function(x){ if(x.id===id) rec=x; });
+  var el=id?document.querySelector('#geo-edit-stage g.it[data-item="'+id+'"]'):null;
+  var lb=el?el.querySelector('.it-lb'):null;
+  var hit=el?el.querySelector('.it-hit'):null;
+  var r=hit?hit.getBoundingClientRect():null;
+  var body=document.getElementById('ed-items-body');
+  return {n:it.n, dom:document.querySelectorAll('#geo-edit-stage g.it[data-item]').length,
+          sel:it.sel, id:id, found:!!el,
+          text:lb?lb.textContent:'', fs:lb?lb.getAttribute('font-size'):'',
+          bx:r?r.left:null, by:r?r.top:null,
+          muted:!!el&&el.classList.contains('is-muted'),
+          isSel:!!el&&el.classList.contains('is-sel'),
+          dx:('dx' in rec)?rec.dx:null, dy:('dy' in rec)?rec.dy:null,
+          anchor:rec.anchor||'', sub:rec.sub||'', size:rec.size,
+          kind:rec.kind||'', side:rec.side||'',
+          bodyOpen:!!body&&body.offsetParent!==null};
+})())
+"""
+
+"""P3：一条文字相对它锚房间的屏幕偏移（`dx/dy`）+ 两边的中心/尺寸。
+
+显式偏移的条目在锚房间挪动后 `dx/dy` 必须**不变**（±2px）——
+这就是 D3 的"相对样式不变"。
+"""
+P3_REL_JS = """
+JSON.stringify((function(){
+  var id=__ID__, room=__ROOM__;
+  var g=document.querySelector('#geo-edit-stage g.it[data-item="'+id+'"]');
+  var rm=document.querySelector('#geo-edit-stage .rm[data-room="'+room+'"] rect.hit');
+  if(!g||!rm) return {err:'missing', g:!!g, rm:!!rm};
+  var a=(g.querySelector('.it-hit')||g).getBoundingClientRect();
+  var b=rm.getBoundingClientRect();
+  var st=window.__rwTest.editState()||{};
+  return {dx:a.left-b.left, dy:a.top-b.top, w:a.width, h:a.height,
+          cx:(a.left+a.right)/2, cy:(a.top+a.bottom)/2,
+          rx:(b.left+b.right)/2, ry:(b.top+b.bottom)/2,
+          rw:b.width, rh:b.height, scale:st.scale};
+})())
+"""
+
+"""P3：用真实鼠标把一条文字拖 80×50 屏幕像素，返回按下点与拖动中的 `transform`。
+
+`transform` 非空 = 拖动期只改 DOM（不回后端），这正是"不每帧重画 300KB"的那条纪律。
+"""
+P3_DRAG_JS = """
+JSON.stringify((function(){
+  var id=__ID__;
+  var g=document.querySelector('#geo-edit-stage g.it[data-item="'+id+'"]');
+  if(!g) return {err:'no el'};
+  var h=g.querySelector('.it-hit');
+  if(!h) return {err:'no hit'};
+  var r=h.getBoundingClientRect();
+  var cx=r.left+r.width/2, cy=r.top+r.height/2;
+  function fire(t,tg,x,y){
+    tg.dispatchEvent(new MouseEvent(t,{bubbles:true,cancelable:true,button:0,
+      buttons:(t==='mouseup'?0:1),clientX:x,clientY:y}));
+  }
+  fire('mousedown',h,cx,cy);
+  fire('mousemove',window,cx+40,cy+25);
+  fire('mousemove',window,cx+80,cy+50);
+  var tf=g.getAttribute('transform')||'';
+  fire('mouseup',window,cx+80,cy+50);
+  return {x:cx, y:cy, tf:tf};
+})())
+"""
+
+"""P3：双击一条文字（`onDblClick` 是 async，读焦点要等一帧，脚本自己 sleep）。"""
+P3_DBL_JS = """
+JSON.stringify((function(){
+  var id=__ID__;
+  var g=document.querySelector('#geo-edit-stage g.it[data-item="'+id+'"]');
+  if(!g) return {err:'no el'};
+  g.querySelector('.it-hit').dispatchEvent(
+    new MouseEvent('dblclick',{bubbles:true,cancelable:true,button:0}));
+  return {ok:true};
+})())
+"""
+
+"""P3：某个子区域名在图上出现几次（人工地名 `g.it` vs 算法地名 `.an-lb`）。"""
+P3_SUB_JS = """
+JSON.stringify((function(){
+  var sub=__SUB__;
+  var its=[].slice.call(document.querySelectorAll('#geo-edit-stage g.it[data-sub]'));
+  var n=its.filter(function(e){return e.getAttribute('data-sub')===sub;}).length;
+  var a=[].slice.call(document.querySelectorAll('#geo-edit-stage .an-lb'));
+  var m=a.filter(function(e){return e.textContent===sub;}).length;
+  return {it:n, anno:m, annos:a.length};
+})())
+"""
+
 """B2 探针 F：用**真实 mousedown + click** 点批量条上的对齐按钮。
 
 这一条专门验"事件穿透"：`.ed-batch` 在 `.ed-stage` 里面，按钮的 mousedown 会冒泡到舞台，
@@ -491,6 +698,7 @@ os.environ.pop("RW_EDITMAP", None)          # 别继承基线脚本留下的 off
 
 import webview  # noqa: E402
 
+from core import paths  # noqa: E402
 from core.bridge import Api  # noqa: E402
 from core.uiload import open_ui  # noqa: E402
 
@@ -576,11 +784,29 @@ def file_path(code: str) -> str:
 
 
 def read_doc(code: str) -> dict | None:
+    """正式的用户层文件（`<CODE>.json`）。P3 起编辑期间它**不会变**。"""
     try:
         with open(file_path(code), encoding="utf-8") as fh:
             return json.load(fh)
     except (OSError, ValueError):
         return None
+
+
+def read_draft(code: str) -> dict | None:
+    """草稿文件（`<CODE>.draft.json`）：编辑期间的改动全在这里。"""
+    try:
+        with open(file_path(code).replace(".json", ".draft.json"), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def read_patch(code: str) -> dict:
+    """编辑期间的"当前改动"：草稿里的补丁（rooms / items / grid）。"""
+    d = read_draft(code) or {}
+    p = d.get("patch") or {}
+    return {"rooms": p.get("rooms") or {}, "items": p.get("items") or {},
+            "grid": p.get("grid")}
 
 
 def main() -> int:
@@ -620,6 +846,12 @@ def main() -> int:
         time.sleep(2.6)
         code = ""
         try:
+            # 先把两侧宽度复位成"自适应"：那两条断言验的是**默认值**，
+            # 上一轮拖到 240 之后被记住，会让「默认落区间」变成在测用户设置。
+            try:
+                api.save_config({"ui": {"mapSideW": None, "editSideW": None}})
+            except Exception:              # noqa: BLE001
+                pass
             js("var b=document.querySelector('#slot-list .slot'); if(b) b.click();")
             for _ in range(60):
                 time.sleep(0.5)
@@ -668,6 +900,9 @@ def main() -> int:
             time.sleep(0.6)
             st = loads(js("JSON.stringify(window.__rwTest.editState())")) or {}
             info["state0"] = st
+            info["sideAtOpen"] = js(
+                "(function(){var s=document.querySelector('.ed-side');"
+                "return s?(s.style.width||'(auto)'):'(none)';})()")
             check("编辑器里房间数 = 地图房间数（含被勾掉的也要在）",
                   int(st.get("rooms") or -1) == r0,
                   f"editor={st.get('rooms')} map={r0}")
@@ -697,7 +932,8 @@ def main() -> int:
                 "var row=document.querySelector('#ed-list .ed-row');"
                 "return {fitW:Math.abs(wr.width-gr.width)<3, fitH:Math.abs(wr.height-gr.height)<3,"
                 "stageW:Math.round(r.width), stageH:Math.round(r.height),"
-                "sideW:Math.round(s.width), sideLeft:Math.round(s.left),"
+                "sideW:Math.round(s.width), sideInline:sd.style.width||'',"
+                "sideLeft:Math.round(s.left),"
                 "stageRight:Math.round(r.right), topOver:top.scrollWidth-top.clientWidth,"
                 "rows:document.querySelectorAll('#ed-list .ed-row').length,"
                 "rowH:row?Math.round(row.getBoundingClientRect().height):0,"
@@ -709,17 +945,150 @@ def main() -> int:
             check("舞台够大（≥ 480×360）",
                   int(geo.get("stageW") or 0) >= 480 and int(geo.get("stageH") or 0) >= 360,
                   f"{geo.get('stageW')}×{geo.get('stageH')}")
-            check("右侧房间列表宽 288 且不压住舞台",
-                  int(geo.get("sideW") or 0) == 288 and
+            # ---- B4：右栏宽度（自适应 → 拖 → 双击复原）+ 画布不露边 ----
+            # 原来这条写死 `== 288`。宽度改成"自适应 + 可拖"之后，那个数字本身就是错的判据；
+            # 改成四条：默认落区间 / 拖宽跟手 / 双击复原 / 画布宽高比跟着舞台走。
+            sw0 = int(geo.get("sideW") or 0)
+            check("右栏默认宽度落在 [280, 380] 且不压住舞台",
+                  280 <= sw0 <= 380 and
                   int(geo.get("sideLeft") or 0) >= int(geo.get("stageRight") or 0) - 1,
-                  f"sideW={geo.get('sideW')} sideLeft={geo.get('sideLeft')} "
+                  f"sideW={sw0} sideLeft={geo.get('sideLeft')} "
                   f"stageRight={geo.get('stageRight')}")
+
+            def side_now():
+                return loads(js(
+                    "JSON.stringify((function(){"
+                    "var s=document.querySelector('.ed-side');"
+                    "var st=document.getElementById('geo-edit-stage');"
+                    "var svg=st&&st.querySelector('svg.ed-svg');"
+                    "if(!s||!st) return {err:'no side'};"
+                    "var vb=svg?svg.getAttribute('viewBox').split(' ').map(Number):null;"
+                    "return {w:Math.round(s.getBoundingClientRect().width),"
+                    "stageW:Math.round(st.getBoundingClientRect().width),"
+                    "stageH:Math.round(st.getBoundingClientRect().height),"
+                    "vb:vb?[vb[2],vb[3]]:null};})())")) or {}
+
+            # 拖动分隔条：pointerdown → pointermove → pointerup（组件用的就是 pointer 事件）
+            js(
+                "(function(){var h=document.getElementById('ed-split');"
+                "if(!h) return false;"
+                "var r=h.getBoundingClientRect();"
+                "var x=r.left+2, y=r.top+r.height/2;"
+                "h.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,"
+                "button:0,buttons:1,clientX:x,clientY:y,pointerId:1,pointerType:'mouse'}));"
+                "window.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,"
+                "buttons:1,clientX:x-60,clientY:y,pointerId:1}));"
+                "window.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,"
+                "button:0,clientX:x-60,clientY:y,pointerId:1}));"
+                "return true;})()")
+            time.sleep(0.5)
+            sw1 = side_now()
+            cfgW = (paths.load_config().get("ui") or {}).get("editSideW")
+            check("拖分隔条 60px → 右栏宽 +60（±3）并写进 config.ui.editSideW",
+                  abs(int(sw1.get("w") or 0) - (sw0 + 60)) <= 3 and cfgW is not None,
+                  f"w {sw0} → {sw1.get('w')} cfg={cfgW}")
+
+            # 画布不能露边：viewBox 宽高比要跟舞台宽高比一致（差 ≤ 2%）
+            def aspect_ok(d):
+                v = d.get("vb") or [1, 1]
+                if not d.get("stageW") or not d.get("stageH"):
+                    return False
+                a1 = float(v[0]) / float(v[1] or 1)
+                a2 = float(d["stageW"]) / float(d["stageH"])
+                return abs(a1 - a2) / a2 <= 0.02
+
+            check("拖宽右栏后画布没露边（viewBox 宽高比 ≈ 舞台宽高比）",
+                  aspect_ok(sw1), f"{sw1}")
+
+            # 双击分隔条复原（写回 null = 自适应）
+            js("(function(){var h=document.getElementById('ed-split');"
+               "if(h) h.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));"
+               "return true;})()")
+            time.sleep(0.5)
+            sw2 = side_now()
+            cfgW2 = (paths.load_config().get("ui") or {}).get("editSideW")
+            check("双击分隔条复原：宽度回到区间内，配置键清空",
+                  280 <= int(sw2.get("w") or 0) <= 380 and cfgW2 in (None, 0, ""),
+                  f"w={sw2.get('w')} cfg={cfgW2!r}")
+            check("复原后画布宽高比仍然对得上",
+                  aspect_ok(sw2), f"{sw2}")
             check("顶栏不横向溢出、编辑器不出现横向滚动条",
                   int(geo.get("topOver") or 0) <= 2 and int(geo.get("hScroll") or 0) <= 2,
                   f"topOver={geo.get('topOver')} hScroll={geo.get('hScroll')}")
             check("房间列表行数 = 房间数，单行高度 ≤ 30（没有撑高/挤压）",
                   int(geo.get("rows") or 0) == r0 and 0 < int(geo.get("rowH") or 0) <= 30,
                   f"rows={geo.get('rows')} rowH={geo.get('rowH')}")
+
+            # ---- B3：「颜色和连线」搬进编辑器（原 check_map 的配色 / 背景取色 7 条） ----
+            # 控件从地图页「设置」迁到这里，**判据不变**：改色要落到 CSS 变量、要能还原、
+            # 改背景色不许重新取图也不许动布局。所以这些条目跟着控件搬过来，不是删掉。
+            colOpen0 = js("(function(){var b=document.getElementById('ed-colors');"
+                          "return !!(b&&b.classList.contains('open'));})()") is True
+            js("window.__rwTest.editColors(true)")
+            time.sleep(0.4)
+            colSt = loads(js(B3_STRUCT_JS)) or {}
+            info["colors"] = {"struct": colSt}
+            check("「颜色和连线」默认收起，展开后 16 色块 + 6 滑杆 + 背景取色都在",
+                  colOpen0 is False and colSt.get("open") is True and
+                  int(colSt.get("items") or 0) == 16 and
+                  int(colSt.get("sliders") or 0) == 6 and
+                  int(colSt.get("bgRows") or 0) >= 1 and
+                  colSt.get("presets") == ["还原本区配色"],
+                  "默认收起=%s %s" % (colOpen0, str(colSt)[:150]))
+
+            setv = loads(js(B3_SET_JS)) or {}
+            time.sleep(0.4)
+            setd = loads(js(B3_READ_JS)) or {}
+            info["colors"]["set"] = setd
+            wantC = setv.get("wantC") or ""
+            wantS = setv.get("wantS") or ""
+            check("改色当场落到 CSS 变量（`--rg-c` / `--rg-sheet`），且被标成「改」",
+                  bool(wantC) and wantC.lower() != "#000000" and
+                  (setd.get("c") or "").upper() == wantC.upper() and
+                  (setd.get("sheet") or "").upper() == wantS.upper() and
+                  int(setd.get("lit") if setd.get("lit") is not None else -1) == 2,
+                  "c=%r/%r sheet=%r/%r lit=%s" % (wantC, setd.get("c"),
+                                                  wantS, setd.get("sheet"),
+                                                  setd.get("lit")))
+
+            js(B3_DBL_JS)
+            time.sleep(0.4)
+            dbl = loads(js(B3_READ_JS)) or {}
+            info["colors"]["dbl"] = dbl
+            check("双击色块只恢复这一项（sheet 回自动、c 仍是自定义）",
+                  (dbl.get("sheet") or "").upper() != wantS.upper() and
+                  (dbl.get("c") or "").upper() == wantC.upper() and
+                  int(dbl.get("lit") if dbl.get("lit") is not None else -1) == 1,
+                  "sheet=%r c=%r lit=%s" % (dbl.get("sheet"), dbl.get("c"), dbl.get("lit")))
+
+            js(B3_RESET_JS)
+            time.sleep(0.4)
+            rst = loads(js(B3_READ_JS)) or {}
+            info["colors"]["reset"] = rst
+            check("「还原本区配色」清掉整区自定义（`--rg-c` 被移除）",
+                  not (rst.get("c") or "") and
+                  int(rst.get("lit") if rst.get("lit") is not None else -1) == 0,
+                  "c=%r lit=%s" % (rst.get("c"), rst.get("lit")))
+            check("房间仍有按子区域派生的 `--rg-cg`（没被固定色抹平）",
+                  int(rst.get("cgRooms") or 0) > 0, str(rst.get("cgRooms")))
+
+            bg = loads(js(B3_BG_JS)) or {}
+            info["colors"]["bg"] = bg
+            bgB = bg.get("before") or {}
+            bgA = bg.get("after") or {}
+            check("改背景色当场生效（房间底色变了）",
+                  (bgA.get("air") or "").upper() == (bg.get("want") or "").upper(),
+                  str(bg)[:150])
+            check("改背景色不重新取图（编辑器里 <svg> 还是同一份）",
+                  bg.get("sameSvg") is True, str(bg.get("err") or ""))
+            check("改背景色不改布局（首间房 rect 坐标不动）",
+                  bgB.get("rect") == bgA.get("rect"),
+                  "%s → %s" % (bgB.get("rect"), bgA.get("rect")))
+            check("改背景色不影响别的分组",
+                  (bgB.get("sub") or "") == (bgA.get("sub") or ""),
+                  "%s → %s" % (bgB.get("sub"), bgA.get("sub")))
+            js("window.__rwTest.editColors(false)")
+            time.sleep(0.3)
 
             names = loads(js(
                 "JSON.stringify([].slice.call(document.querySelectorAll("
@@ -758,14 +1127,22 @@ def main() -> int:
             info["state1"] = st
             check("拖动后有一间被记为人工坐标", int(st.get("edited") or 0) == 1,
                   f"edited={st.get('edited')}")
-            doc = read_doc(code) or {}
+            # P3：编辑期间写的是**草稿**，正式文件不动 —— 这里读草稿
+            doc = read_patch(code)
             rec = ((doc.get("rooms") or {}).get(a)) or {}
-            check("坐标真的写进了用户层 JSON", ("x" in rec and "y" in rec), str(rec))
+            check("坐标真的写进了草稿 JSON", ("x" in rec and "y" in rec), str(rec))
+            info["draft"] = {"file": bool(read_draft(code)), "doc": read_doc(code)}
+            check("编辑期间只写草稿，正式编辑文件还没被创建",
+                  bool(read_draft(code)) and read_doc(code) is None,
+                  str(info["draft"])[:150])
             check("显隐没有被动过（不写多余字段）", "hidden" not in rec, str(rec))
-            check("JSON 里有 schema / space / code / basedOn",
-                  int(doc.get("schema") or 0) == 1 and doc.get("space") == "layout" and
-                  doc.get("code") == code.upper() and bool((doc.get("basedOn") or {}).get("roomSet")),
-                  str({k: doc.get(k) for k in ("schema", "space", "code")}))
+            # 草稿文件也要有身份字段（schema / space / code），否则下次读回来会被当脏数据丢掉；
+            # `basedOn.roomSet` 只在**正式**文件里（save 时写），这条断言挪到保存之后。
+            dmeta = read_draft(code) or {}
+            check("草稿文件里有 schema / space / code 与补丁",
+                  int(dmeta.get("schema") or 0) == 1 and dmeta.get("space") == "layout" and
+                  dmeta.get("code") == code.upper() and bool(dmeta.get("patch")),
+                  str({k: dmeta.get(k) for k in ("schema", "space", "code")}))
             pos1 = loads(js(
                 "JSON.stringify((function(){"
                 "var g=document.querySelector('#geo-edit-stage .rm[data-room=\"%s\"] rect.hit');"
@@ -787,9 +1164,9 @@ def main() -> int:
             check("勾掉一间：编辑器里它仍然在（可再勾回来）",
                   int(st.get("rooms") or 0) == r0 and int(st.get("elsHidden") or 0) == 1,
                   f"rooms={st.get('rooms')} hidden={st.get('elsHidden')}")
-            doc = read_doc(code) or {}
+            doc = read_patch(code)
             hrec = ((doc.get("rooms") or {}).get(b)) or {}
-            check("显隐写进 JSON，且不再占坐标字段",
+            check("显隐写进草稿 JSON，且不再占坐标字段",
                   bool(hrec.get("hidden")) and "x" not in hrec, str(hrec))
 
             # ---- 撤销 / 重做 ----
@@ -944,7 +1321,7 @@ def main() -> int:
             check("一次拖动只写一次盘（批量不是每间一次）",
                   int(b2b.get("commits") or 0) == int(b2d.get("commits0") or -99) + 1,
                   f"commits {b2d.get('commits0')} -> {b2b.get('commits')}")
-            doc = read_doc(code) or {}
+            doc = read_patch(code)
             rooms_json = doc.get("rooms") or {}
             both = all(nm in rooms_json and "x" in (rooms_json[nm] or {}) for nm in (bp, bq))
             check("两条新坐标在同一次补丁里（JSON 都有 x/y）", both,
@@ -961,11 +1338,257 @@ def main() -> int:
             check("批量左对齐把两间的左边对到同一条线（误差 ≤ 0.02）",
                   len(ax) == 2 and abs(ax[0] - ax[1]) <= 0.02, f"x={ax}")
 
+            # ---- P3：文本框 / 子区域地名 ----
+            # 落位公式由 fixture 对拍守着（`dump_item_geom.py` + `item.test.mjs`），
+            # 这一段验的是**界面这条路**：真实按钮新建、真实鼠标拖动、重画之后
+            # 画出来的东西真的跟着变、数据真的按增量落盘。
+            info["p3"] = {}
+            p3_state = lambda iid='': loads(js(P3_STATE_JS.replace("__ID__", json.dumps(iid)))) or {}
+
+            def p3_items():
+                return loads(js("JSON.stringify(window.__rwTest.editItems())")) or {}
+
+            def p3_by_text(txt):
+                for x in (p3_items().get("list") or []):
+                    if x.get("text") == txt:
+                        return x
+                return {}
+
+            def p3_dom():
+                return int(js("document.querySelectorAll('#geo-edit-stage g.it[data-item]')"
+                              ".length") or 0)
+
+            # 抽屉默认收起，点标题展开（真实点击）
+            js("(function(){var b=document.getElementById('ed-items-toggle');"
+               "var box=document.getElementById('ed-items');"
+               "if(b&&box&&!box.classList.contains('open')) b.click(); return true;})()")
+            time.sleep(0.4)
+            js("(function(){var b=document.getElementById('ed-item-add-text');"
+               "if(b) b.click(); return true;})()")
+            wait_until("document.querySelectorAll('#geo-edit-stage g.it[data-item]').length>0", 14)
+            time.sleep(1.3)
+            it0 = p3_state()
+            fid = str(it0.get("id") or "")
+            info["p3"]["add"] = it0
+            check("「+ 文本框」新建了一条（数据 1 条 / 画布 1 条 / 抽屉展开）",
+                  int(it0.get("n") or 0) == 1 and int(it0.get("dom") or 0) == 1 and
+                  bool(fid) and it0.get("bodyOpen") is True,
+                  str({k: it0.get(k) for k in ("n", "dom", "id", "bodyOpen")})[:170])
+            check("新条目是自由文本（无锚房间，带绝对 dx/dy）",
+                  not it0.get("anchor") and it0.get("dx") is not None,
+                  str({k: it0.get(k) for k in ("anchor", "dx", "dy")}))
+
+            # 真实鼠标拖 80×50 屏幕像素
+            dr = loads(js(P3_DRAG_JS.replace("__ID__", json.dumps(fid)))) or {}
+            time.sleep(2.3)
+            it1 = p3_state(fid)
+            info["p3"]["drag"] = {"during": dr, "after": it1}
+            dbx = float(it1.get("bx") or 0) - float(it0.get("bx") or 0)
+            dby = float(it1.get("by") or 0) - float(it0.get("by") or 0)
+            check("拖动期只改 DOM（`<g transform>` 非空，没有每帧重画）",
+                  bool(str(dr.get("tf") or "").strip()), repr(dr.get("tf"))[:80])
+            check("拖 80×50 屏幕像素 → 重画后位置也挪了这么多（±4px）",
+                  abs(dbx - 80) <= 4 and abs(dby - 50) <= 4,
+                  f"d=({dbx:.1f},{dby:.1f})")
+            mdx = float(it1.get("dx") or 0) - float(it0.get("dx") or 0)
+            mdy = float(it1.get("dy") or 0) - float(it0.get("dy") or 0)
+            check("拖动写成显式 dx/dy（不再走自动落位）",
+                  abs(mdx) > 0.3 and abs(mdy) > 0.3, f"d=({mdx:.2f},{mdy:.2f})")
+
+            # 绑房间：显式偏移的条目在锚房间挪动后，**相对位置**必须不变
+            host = bp
+            js("window.__rwTest.editItemAdd(%s)" % json.dumps(
+                {"kind": "text", "text": "锚定注释", "anchor": host, "side": "top",
+                 "dx": 0, "dy": -1.2}))
+            time.sleep(2.0)
+            itA = p3_by_text("锚定注释")
+            aid = str(itA.get("id") or "")
+            check("绑房间的条目落盘（anchor + 显式 dx/dy）",
+                  bool(aid) and itA.get("anchor") == host and
+                  abs(float(itA.get("dy") or 0) + 1.2) < 0.01,
+                  str({k: itA.get(k) for k in ("id", "anchor", "dx", "dy")}))
+            rel0 = loads(js(P3_REL_JS.replace("__ID__", json.dumps(aid))
+                            .replace("__ROOM__", json.dumps(host)))) or {}
+            hv = loads(js("JSON.stringify(window.__rwTest.editNode(%s))" % json.dumps(host))) or {}
+            js("window.__rwTest.editMove(%s, %r, %r)" % (
+                json.dumps(host), float(hv.get("x") or 0) + 2.0, float(hv.get("y") or 0) + 1.0))
+            time.sleep(2.4)
+            rel1 = loads(js(P3_REL_JS.replace("__ID__", json.dumps(aid))
+                            .replace("__ROOM__", json.dumps(host)))) or {}
+            info["p3"]["rel"] = {"before": rel0, "after": rel1}
+            check("锚房间挪 2×1 格 → 文字跟着走（相对位置差 ≤ 2px）",
+                  rel0.get("dx") is not None and rel1.get("dx") is not None and
+                  abs(float(rel1.get("dx") or 0) - float(rel0.get("dx") or 0)) <= 2 and
+                  abs(float(rel1.get("dy") or 0) - float(rel0.get("dy") or 0)) <= 2,
+                  "(%s,%s) → (%s,%s)" % (rel0.get("dx"), rel0.get("dy"),
+                                         rel1.get("dx"), rel1.get("dy")))
+
+            # 自动落位：没写 dx/dy，落在锚房间附近
+            js("window.__rwTest.editItemAdd(%s)" % json.dumps(
+                {"kind": "text", "text": "自动落位", "anchor": host, "side": "bottom"}))
+            time.sleep(2.0)
+            itB = p3_by_text("自动落位")
+            bid = str(itB.get("id") or "")
+            check("没写 dx/dy 的条目就是自动落位（字段缺省，不是 0）",
+                  bool(bid) and itB.get("dx") is None and itB.get("dy") is None,
+                  str({k: itB.get(k) for k in ("id", "dx", "dy")}))
+            relB = loads(js(P3_REL_JS.replace("__ID__", json.dumps(bid))
+                            .replace("__ROOM__", json.dumps(host)))) or {}
+            near_room = (abs(float(relB.get("cx") or 0) - float(relB.get("rx") or 0)) <=
+                         2.5 * float(relB.get("rw") or 1) + 20 and
+                         abs(float(relB.get("cy") or 0) - float(relB.get("ry") or 0)) <=
+                         2.5 * float(relB.get("rh") or 1) + 20)
+            check("自动落位落在锚房间附近（≤ 2.5 个房间尺寸）", bool(relB.get("dx") is not None) and near_room,
+                  f"c=({relB.get('cx')},{relB.get('cy')}) r=({relB.get('rx')},{relB.get('ry')})")
+
+            # 字号：CSS 不许把 `size` 盖回统一值（内嵌样式表里刻意没写 font-size）
+            js("window.__rwTest.editItemUpdate(%s, {size: 20})" % json.dumps(aid))
+            time.sleep(2.0)
+            itS = p3_state(aid)
+            check("字号改到 20 → `<text font-size>` 是 20（CSS 没盖回 13）",
+                  str(itS.get("fs") or "") in ("20", "20.0"), str(itS.get("fs")))
+
+            # 内置字体（P3）：Rodondo 必须落到 `font-family`，且 SVG 里**内嵌** @font-face ——
+            # 导出 PNG 是 canvas 光栅化，页面里的 @font-face 在那条路上不生效。
+            js("window.__rwTest.editItemUpdate(%s, {font: 'Rodondo'})" % json.dumps(aid))
+            time.sleep(2.0)
+            ff = js("(function(){var t=document.querySelector("
+                    "'#geo-edit-stage g.it[data-item=\"%s\"] .it-lb');"
+                    "return t?(t.getAttribute('font-family')||''):'';})()" % aid) or ""
+            check("字体选 Rodondo → `<text font-family>` 是 Rodondo（带 sans-serif 兜底）",
+                  str(ff).startswith("Rodondo"), repr(ff))
+            role_f = js("(window.__rwTest.editState()||{}).role") or "White"
+            sfont = api.regmap_svg(code, role_f, {}, 1400, False, 2, {},
+                                   None, None, None, None) or {}
+            ssvg = str(sfont.get("svg") or "")
+            check("用了内置字体的图会内嵌 @font-face（导出 PNG 才不掉字体）",
+                  "@font-face" in ssvg and 'font-family="Rodondo, sans-serif"' in ssvg,
+                  f"face={'@font-face' in ssvg} len={len(ssvg)}")
+
+            # 双击 → 右栏「文字」输入框拿到焦点
+            js(P3_DBL_JS.replace("__ID__", json.dumps(aid)))
+            time.sleep(0.6)
+            focus = js("(function(){var a=document.activeElement;"
+                       "return a?(a.id||a.tagName):'';})()") or ""
+            check("双击画布上的文字 → 右栏「文字」输入框拿到焦点",
+                  focus == "ed-item-text", str(focus))
+
+            # 空文字：数据留着，但不画（免得图上出现一个看不见的命中区）
+            p3_n0, p3_dom0 = int(p3_items().get("n") or 0), p3_dom()
+            js("window.__rwTest.editItemAdd(%s)" % json.dumps(
+                {"kind": "text", "text": "   ", "anchor": host}))
+            time.sleep(2.0)
+            p3_n1, p3_dom1 = int(p3_items().get("n") or 0), p3_dom()
+            check("空文字的条目存在但不画（数据 +1、画布 +0）",
+                  p3_n1 == p3_n0 + 1 and p3_dom1 == p3_dom0,
+                  f"n {p3_n0}→{p3_n1} dom {p3_dom0}→{p3_dom1}")
+
+            # 锚房间被勾掉：编辑器里文字**还在但跟着淡**（要能点回来）；
+            # 普通地图（不带 editShowAll）里锚房间不进布局，文字才**真的不画**。
+            js("window.__rwTest.editToggle(%s)" % json.dumps(host))
+            time.sleep(2.6)
+            stH = loads(js("JSON.stringify(window.__rwTest.editState())")) or {}
+            itH = p3_state(aid)
+            check("锚房间被勾掉 → 编辑器里文字还在、但淡出（能点回来）",
+                  int(stH.get("hidden") or 0) >= 1 and itH.get("found") is True and
+                  itH.get("muted") is True,
+                  f"hiddenRooms={stH.get('hidden')} found={itH.get('found')} "
+                  f"muted={itH.get('muted')}")
+            role0 = js("(window.__rwTest.editState()||{}).role") or "White"
+            plain = api.regmap_svg(code, role0, {}, 1400, False, 2, {},
+                                   None, None, None, None) or {}
+            info["p3"]["plain"] = {"items": plain.get("items"),
+                                   "hidden": plain.get("itemsHidden"),
+                                   "has": ('data-item="%s"' % aid) in str(plain.get("svg") or "")}
+            check("普通地图里锚房间不在布局 → 文字不画（itemsHidden 计数、SVG 里没有它）",
+                  int(plain.get("itemsHidden") or 0) >= 1 and
+                  ('data-item="%s"' % aid) not in str(plain.get("svg") or ""),
+                  str(info["p3"]["plain"])[:160])
+            js("window.__rwTest.editToggle(%s)" % json.dumps(host))
+            time.sleep(2.6)
+            itBack = p3_state(aid)
+            check("勾回来 → 文字恢复正常（不需要重新放）",
+                  itBack.get("found") is True and itBack.get("muted") is False,
+                  f"found={itBack.get('found')} muted={itBack.get('muted')}")
+
+            # 子区域地名：人工的顶掉算法的（该区没有自动地名时这条自动成立，detail 说明）
+            subs = (loads(js("JSON.stringify(window.__rwTest.editState())")) or {}).get("subs") or []
+            sub0 = str((subs or [""])[0])
+            sub_before = loads(js(P3_SUB_JS.replace("__SUB__", json.dumps(sub0)))) or {}
+            if subs:
+                js("window.__rwTest.editItemAdd(%s)" % json.dumps(
+                    {"kind": "subLabel", "sub": sub0, "text": sub0,
+                     "anchor": host, "side": "top"}))
+                time.sleep(2.2)
+            sub_after = loads(js(P3_SUB_JS.replace("__SUB__", json.dumps(sub0)))) or {}
+            info["p3"]["sub"] = {"sub": sub0, "before": sub_before, "after": sub_after}
+            if not subs:
+                check("人工地名顶掉算法地名（此区没有子区域数据，跳过）", True,
+                      "subs=[]")
+            else:
+                check("人工地名顶掉同名的算法地名（人工 1 条、算法 0 条）",
+                      int(sub_after.get("it") or 0) == 1 and
+                      (int(sub_before.get("anno") or 0) == 0 or
+                       int(sub_after.get("anno") or 0) == 0),
+                      f"sub={sub0} before={sub_before} after={sub_after}")
+
+            # 删除（非随包层）
+            js("window.__rwTest.editItemDel(%s)" % json.dumps(bid))
+            time.sleep(2.0)
+            ids_after = [x.get("id") for x in (p3_items().get("list") or [])]
+            check("删除一条 → 数据里没有它，画布上也少一条",
+                  bid not in ids_after and p3_dom() < p3_dom1,
+                  f"ids={ids_after} dom={p3_dom()}")
+
+            # ---- Ctrl+Z / Ctrl+Y（真实键盘事件走 onKey）----
+            nd0 = loads(js("JSON.stringify(window.__rwTest.editNode(%s))" % json.dumps(a))) or {}
+            js("window.__rwTest.editMove(%s, %r, %r)" % (
+                json.dumps(a), float(nd0.get("x") or 0) + 2.0,
+                float(nd0.get("y") or 0) + 1.0))
+            time.sleep(1.9)
+            nd1 = loads(js("JSON.stringify(window.__rwTest.editNode(%s))" % json.dumps(a))) or {}
+            js("document.body.dispatchEvent(new KeyboardEvent('keydown',"
+               "{key:'z',ctrlKey:true,bubbles:true})); true")
+            time.sleep(2.2)
+            nd2 = loads(js("JSON.stringify(window.__rwTest.editNode(%s))" % json.dumps(a))) or {}
+            js("document.body.dispatchEvent(new KeyboardEvent('keydown',"
+               "{key:'y',ctrlKey:true,bubbles:true})); true")
+            time.sleep(2.2)
+            nd3 = loads(js("JSON.stringify(window.__rwTest.editNode(%s))" % json.dumps(a))) or {}
+            info["undo"] = {"n0": nd0, "n1": nd1, "n2": nd2, "n3": nd3}
+            moved = abs(float(nd1.get("x") or 0) - float(nd0.get("x") or 0)) > 0.5
+            check("Ctrl+Z 撤销一步（那一间回到移动之前）",
+                  moved and abs(float(nd2.get("x") or 0) -
+                                float(nd0.get("x") or 0)) <= 0.02,
+                  "x %s → %s → %s" % (nd0.get("x"), nd1.get("x"), nd2.get("x")))
+            check("Ctrl+Y 重做一步（又回到撤销之前）",
+                  abs(float(nd3.get("x") or 0) - float(nd1.get("x") or 0)) <= 0.02,
+                  "x %s → %s" % (nd1.get("x"), nd3.get("x")))
+
             # ---- 保存 ----
             js("window.__rwTest.editSave()")
             time.sleep(1.2)
             st = loads(js("JSON.stringify(window.__rwTest.editState())")) or {}
             check("保存后没有待写增量（dirty=false）", not st.get("dirty"), str(st.get("dirty")))
+            # P3：落盘的 items 必须还是**数组**（与随包层同一格式），且增量只含本机改过的条目
+            docp = read_doc(code) or {}
+            its = docp.get("items")
+            one = None
+            if isinstance(its, list):
+                one = next((x for x in its if isinstance(x, dict) and x.get("id") == aid), None)
+            info["p3"]["doc"] = {"type": type(its).__name__, "n": len(its or []), "one": one}
+            check("编辑文件里 items 是数组（与随包层同一格式）",
+                  isinstance(its, list), f"{type(its).__name__} {str(its)[:80]}")
+            check("正式文件里有 schema / space / code / basedOn.roomSet",
+                  isinstance(docp, dict) and int(docp.get("schema") or 0) == 1 and
+                  docp.get("space") == "layout" and docp.get("code") == code.upper() and
+                  bool((docp.get("basedOn") or {}).get("roomSet")),
+                  str({k: docp.get(k) for k in ("schema", "space", "code")}))
+            check("落盘的条目带 anchor + 数字 dx/dy",
+                  bool(one) and one.get("anchor") == host and
+                  isinstance(one.get("dx"), (int, float)) and
+                  isinstance(one.get("dy"), (int, float)),
+                  str(one)[:170])
             grab(os.path.join(SHOTS, "edit_p2.bmp"))
 
             # ---- 退出 → 普通地图少画一间 ----
@@ -997,12 +1620,12 @@ def main() -> int:
                 time.sleep(0.2)
                 js("window.__rwTest.editBatchHidden(true)")
                 time.sleep(1.8)
-                doc = read_doc(code) or {}
+                doc = read_patch(code)
                 recs = doc.get("rooms") or {}
                 allhid = all(bool((recs.get(nm) or {}).get("hidden")) for nm in vis)
-                check("批量「不显示」把两间一起写进 JSON", allhid,
+                check("批量「不显示」把两间一起写进草稿", allhid,
                       str({nm: recs.get(nm) for nm in vis})[:160])
-                js("window.__rwTest.editExit()")
+                js("window.__rwTest.editExit('save')")
                 wait_until("!document.getElementById('geo-edit')", 12)
                 wait_until("document.querySelectorAll('#geo-stage .rm[data-room]').length>0", 40)
                 time.sleep(1.4)
@@ -1024,6 +1647,85 @@ def main() -> int:
             check("丢掉之后房间数回到原样", r2 == r0, f"expect={r0} got={r2}")
             check("临时目录里不再有编辑文件", not os.path.exists(file_path(code)),
                   file_path(code))
+            check("临时目录里也没有草稿", read_draft(code) is None, file_path(code))
+
+            # ---- P3：退出时问「保存吗」；选「不保存」= 正式文件一个字节不动 ----
+            # 这条守的是这一批最核心的诉求：手一抖改乱了精校地图，退出时有一个
+            # "什么都别留下"的出口。所以：改一间 → 退出 → 点「不保存」→ 磁盘上什么都没有。
+            js("window.__rwTest.editOpen(); true")
+            wait_until("!!document.getElementById('geo-edit')", 20)
+            wait_until("document.querySelectorAll('#geo-edit-stage .rm[data-room]').length>0", 40)
+            time.sleep(0.8)
+            nd = loads(js("JSON.stringify(window.__rwTest.editNode(%s))" % json.dumps(a))) or {}
+            js("window.__rwTest.editMove(%s, %r, %r)" % (
+                json.dumps(a), float(nd.get("x") or 0) + 1.5, float(nd.get("y") or 0) + 0.8))
+            time.sleep(1.8)
+            has_draft_before = bool(read_draft(code))
+            js("window.__rwTest.editExit()")
+            time.sleep(0.6)
+            cf = loads(js(
+                "JSON.stringify((function(){"
+                "var e=document.getElementById('confbox');"
+                "if(!e) return {err:'no box'};"
+                "var sk=e.querySelector('[data-cf=\"skip\"]');"
+                "var no=e.querySelector('[data-cf=\"no\"]');"
+                "var yes=e.querySelector('[data-cf=\"yes\"]');"
+                "return {open:!e.hidden,"
+                " title:(document.getElementById('cf-title')||{}).textContent||'',"
+                " skip:!!sk&&!sk.hidden, skipText:sk?sk.textContent:'',"
+                " yesText:yes?yes.textContent:'', noText:no?no.textContent:''};})())"
+            )) or {}
+            info["exitAsk"] = cf
+            check("退出编辑器会问「保存吗」，且是三个选择（保存 / 不保存 / 继续编辑）",
+                  cf.get("open") is True and cf.get("skip") is True and
+                  cf.get("yesText") == "保存" and cf.get("skipText") == "不保存" and
+                  cf.get("noText") == "继续编辑", str(cf)[:170])
+            check("弹窗出现时编辑器还在、草稿也还在（没提前动磁盘）",
+                  has_draft_before and
+                  js("!!document.getElementById('geo-edit')") is True,
+                  f"draft={has_draft_before}")
+            js("(function(){var b=document.querySelector('#confbox [data-cf=\"skip\"]');"
+               "if(b) b.click(); return true;})()")
+            gone = wait_until("!document.getElementById('geo-edit')", 12)
+            check("选「不保存」后编辑器关闭", gone is True, str(gone))
+            check("选「不保存」后正式文件仍然不存在（这次改动一点没落地）",
+                  read_doc(code) is None and read_draft(code) is None,
+                  f"doc={read_doc(code)} draft={read_draft(code)}")
+
+            # ---- 地图页右栏也能拖宽（B4 遗留：ref 绑在组件上，拿不到 DOM）----
+            knob = loads(js(
+                "JSON.stringify((function(){var h=document.getElementById('geo-split');"
+                "if(!h) return {err:'no split'};"
+                "var cs=getComputedStyle(h,'::after');"
+                "return {w:cs.width,h:cs.height,op:cs.opacity,"
+                " cur:getComputedStyle(h).cursor,sw:Math.round(h.getBoundingClientRect().width)};})())"
+            )) or {}
+            check("分隔条有可见把手（2px 竖条 + col-resize，不是全透明看不出能拖）",
+                  knob.get("w") == "2px" and knob.get("cur") == "col-resize" and
+                  int(knob.get("sw") or 0) >= 6, str(knob)[:150])
+            mw = ("(function(){var s=document.querySelector('.map-side');"
+                  "return s?Math.round(s.getBoundingClientRect().width):0;})()")
+            mw0 = int(js(mw) or 0)
+            js("(function(){var h=document.getElementById('geo-split');if(!h) return false;"
+               "var r=h.getBoundingClientRect();var x=r.left+2,y=r.top+r.height/2;"
+               "h.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,"
+               "button:0,buttons:1,clientX:x,clientY:y,pointerId:1,pointerType:'mouse'}));"
+               "window.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,buttons:1,"
+               "clientX:x-50,clientY:y,pointerId:1}));"
+               "window.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,button:0,"
+               "clientX:x-50,clientY:y,pointerId:1}));return true;})()")
+            time.sleep(0.6)
+            mw1 = int(js(mw) or 0)
+            info["mapSide"] = {"before": mw0, "after": mw1}
+            check("地图页右栏拖动 50px 后真的变宽（不是只有编辑器能拖）",
+                  mw0 > 0 and mw1 >= mw0 + 40, f"{mw0} → {mw1}")
+            js("(function(){var h=document.getElementById('geo-split');"
+               "if(h) h.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));return true;})()")
+            time.sleep(0.4)
+            check("双击复原（地图页），配置键清空",
+                  loads(js("JSON.stringify({w:document.querySelector('.map-side').style.width})"))
+                  .get("w") in ("", "clamp(280px, 24%, 380px)"),
+                  str(js("(document.querySelector('.map-side')||{}).style.width")))
         except Exception as exc:  # noqa: BLE001
             errors.append(f"worker: {exc!r}")
         finally:

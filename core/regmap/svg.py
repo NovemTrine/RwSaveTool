@@ -17,6 +17,7 @@ from __future__ import annotations
 import math
 
 from . import anno as anno_mod
+from . import items as items_mod
 
 # 16 项色卡（V1.15 №5，主人 2026-11-21 给的颜色集 / `颜色集代码.txt`）。
 #
@@ -673,7 +674,7 @@ def _anno_tint(n, px, py, pw, ph, opts):
 
 def build_svg(layout, width=2400, pad=14, colors=None, labels=False, frames=False,
               link_width=None, door=True, css=True, wire=None, seen_frames=True,
-              curve=None, link_inner=None, bar_scale=1.0, anno=None):
+              curve=None, link_inner=None, bar_scale=1.0, anno=None, items=None):
     """返回 {svg, w, h, bytes, rooms, links, scale}。
 
     `layout` 就是 `adapter.build()` 的结果（含 `nodes[].runs / runsAir / over`）。
@@ -687,6 +688,12 @@ def build_svg(layout, width=2400, pad=14, colors=None, labels=False, frames=Fals
     `anno`（W4）：标注开关，键见 `ANNO_DEFAULTS`——`sub` 子区域淡色、
     `kind` 房间类型图标、`marks` 物件、`gates` 业力门徽标、`labels` 子区域名。
     传 `None` 或全 `0` 时一个标注元素也不出。
+
+    `items`（P3）：编辑层的人工文本框 / 子区域地名，逐条是
+    `{id, kind, text, sub, anchor, side, dx, dy, size, show}`。落位规则在
+    `regmap/items.py`（不存绝对坐标，存"锚房间 + 方位 + 偏移"）。人工地名会**顶掉**
+    同一子区域的算法名（否则一个子区域两个名字）。`items` 与 `anno` 独立：
+    标注开关全关也照样画 —— 它是人手放上去的东西，不是自动标注。
     `wire` 只为旧调用方兼容，已不参与渲染。
     """
     th = dict(PALETTE)
@@ -722,6 +729,13 @@ def build_svg(layout, width=2400, pad=14, colors=None, labels=False, frames=Fals
     s = (width - pad * 2) / max(1e-9, (x1 - x0))
     w = int(round(width))
     h = int(round((y1 - y0) * s + pad * 2))
+
+    # ---- 文本框 / 子区域地名（P3）----
+    # 落点在这里就算完（CSS 也要用：用了内置字体就得把 `@font-face` 写进 `<style>`）。
+    # 坐标全在布局单位里算（`items.place` 内部），只在这一步换成像素。
+    it = (items_mod.place(layout, items, s, pad, (x0, y0)) if items else
+          {"spots": [], "subs": set(), "hidden": 0, "warn": [], "skipped": 0,
+           "fonts": set()})
 
     def mx(v):
         return pad + (v - x0) * s
@@ -798,10 +812,25 @@ def build_svg(layout, width=2400, pad=14, colors=None, labels=False, frames=Fals
             ".regmap-svg .an-lb{fill:var(--rg-anno,%s);fill-opacity:.6;font-size:15px;"
             "paint-order:stroke;stroke:var(--rg-sheet,%s);stroke-width:3px;"
             "stroke-opacity:.6;letter-spacing:.5px}"
+            # 人工文本框 / 地名（P3）：比自动标注更实（用户放的，不是背景提示），
+            # 描边用区域背景色打底 —— 压在房间/连线上也读得清，导出 PNG 同样如此。
+            # `.it-hit` 是命中区：导出时不可见（`fill:none`），编辑器里靠
+            # `pointer-events:all` 让它可点（`all` 不受"是否绘制"约束）。
+            # `.it-lb` 的字号**不写在这里**：每条 item 有自己的 `size`，写在
+            # `<text font-size>` 属性上；CSS 里的 font-size 会盖掉属性（CSS 优先于
+            # presentation attribute），一写就把所有条目钉成同一个字号。
+            ".regmap-svg .it-lb{fill:var(--rg-anno,%s);"
+            "paint-order:stroke;stroke:var(--rg-sheet,%s);stroke-width:3px;"
+            "stroke-linejoin:round;stroke-opacity:.85}"
+            ".regmap-svg .it-hit{fill:none;stroke:none;pointer-events:none}"
+            # 内置字体（P3）：只有这张图真的用了才内嵌 —— 见 `items.font_css` 的注释
+            "%s"
             "%s"
             "</style>" % (th["sheet"], th["link"], lw, th["warn"], th["door"],
                           th["door"], th["seen"], th["door"],
-                          th["sheet"], th["anno"], th["sheet"], RECT_CSS))
+                          th["sheet"], th["anno"], th["sheet"],
+                          th["anno"], th["sheet"],
+                          items_mod.font_css(it["fonts"]), RECT_CSS))
 
     out.append('<rect x="0" y="0" width="%d" height="%d" style="fill:var(--rg-sheet,%s)"/>'
                % (w, h, th["sheet"]))
@@ -985,6 +1014,12 @@ def build_svg(layout, width=2400, pad=14, colors=None, labels=False, frames=Fals
     if link_parts:
         out.append('<g class="links">' + "".join(link_parts) + "</g>")
 
+    # 落点先算（在 CSS 之前 —— 用了内置字体的话，`@font-face` 要写进 `<style>`）。
+    if it["subs"]:
+        for _nm in list(sub_boxes):
+            if _nm in it["subs"]:
+                sub_boxes.pop(_nm, None)
+
     # ---- 标注（W4）：压在连线与房间之上，别被任何东西盖住 ----
     # №2 之后这里只剩「子区域名」一层；图标三类已删，`<g class="annos">` 只在有名字时出现。
     if ao.get("labels") and sub_boxes:
@@ -1002,6 +1037,10 @@ def build_svg(layout, width=2400, pad=14, colors=None, labels=False, frames=Fals
             out.append('<text class="an-lb" x="%.1f" y="%.1f" text-anchor="middle">%s</text>'
                        % (cx, cy, _text(sub)))
         out.append("</g>")
+
+    # ---- 文本框 / 地名（P3）：压在自动标注之上，但仍在门点之下 ----
+    if it["spots"]:
+        out.append(items_mod.svg(it["spots"]))
 
     # ---- 门点（在最上，正好压住缝）----
     if door:
@@ -1022,6 +1061,10 @@ def build_svg(layout, width=2400, pad=14, colors=None, labels=False, frames=Fals
     n_gate = sum(1 for n in nodes if n.get("gate"))
     return {"svg": text, "w": w, "h": h, "bytes": len(text.encode("utf-8")),
             "rooms": len(nodes), "gates": n_gate, "links": n_links, "annos": len(sub_boxes),
+            # 人工文本框 / 地名（P3）：画了几条、几条因锚房间不在图上而没画、
+            # 几条自动落位找不到空位（前端侧栏据此标⚠，**不改数据**）。
+            "items": len(it["spots"]), "itemsHidden": it["hidden"],
+            "itemWarn": list(it["warn"]),
             # `region` = 是否按子区域给每间房下发了 `--rg-air/--rg-cg`（前端改色的前提）。
             # 关掉时（色卡显式给了 `air`）房间上不会有内联变量，前端就别去改它们。
             "region": bool(use_region),

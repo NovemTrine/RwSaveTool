@@ -417,8 +417,11 @@ export const useMap = defineStore('map', {
       }
     },
 
-    /* 三项设置：改了就写回 config（旧界面同此），但启动时不回填。
-       注意 `regmapAnno` 的「默认」是写 null 而不是 {} —— 后端把 null 当"全默认"。 */
+    /* 三项设置：**曲率与引擎**改了就写回 config（旧界面同此），但启动时不回填。
+       注意 `regmapAnno` 自 1.5.0（B3）起**既不读也不写**配置：
+       标注开关整段删了，`anno` 冻结为 `{sub:1, labels:1}`，只剩运行时入口
+       （`setAnno` ← `__rwMapCtx.setAnno` ← `check_regmap_anno --shot`）。
+       老配置里的那个键留在用户机器上不迁移 —— 读它才是"界面改不了却仍生效"的暗配置。 */
     setCurve(next) {
       this.curve = Object.assign({}, next || {})
       useConfig().patchUi({ regmapCurve: this.curve })
@@ -433,7 +436,6 @@ export const useMap = defineStore('map', {
 
     setAnno(next) {
       this.anno = next === null ? null : Object.assign({}, next || {})
-      useConfig().patchUi({ regmapAnno: this.anno })
       return this.reloadGeometry(true)
     },
 

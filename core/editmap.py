@@ -23,8 +23,14 @@ P0 做的是：读、合并、套坐标、把编辑的 hidden 并进筛选。
 P1 补上：`pinned()` 锚点与 `settle()`（钉住人工位置、其余房间绕开重排）。
 P2 补上：写入（`save` / `drop` / `doc`）与 `room_set_sig()`——编辑器只写**用户层**，
 且只写改动过的房间（增量层，整份覆盖会把随包层条目复制下来、以后再也更新不进来）。
-仍不做：items 渲染、导入导出（P3 / P6）。渲染层（`svg.py`）一行没动：
-改完 `nodes[].x/y` 重新 `build_svg`，连线会自动重锚。
+P3 补上：`items`（文本框 / 子区域地名）的渲染与编辑 —— 落位在 `regmap/items.py`，
+写盘走 `{id: {...} | null}` 的增量（与 rooms 同一套思路）。
+P3 还改了**写的时机**：编辑期间只写草稿（`<CODE>.draft.json`，补丁的累积），
+正式用户层在"保存 / 退出选保存"时才变 —— 目的是给"手抖改乱精校地图"留一条退路。
+草稿参与合并（随包 → 用户 → 草稿），并且进 `digest()`，所以编辑期间图会即时反映改动。
+仍不做：`reach` 重标（P5）、导入导出（P6）。
+渲染层的地面/房间那部分一行没动：改完 `nodes[].x/y` 重新 `build_svg`，连线会自动重锚；
+`items` 是在收尾处**叠加**的一层（`<g class="items">`），不参与房间的布局与连线。
 
 关闭方式（给回归与调试用）
 --------------------------
@@ -66,11 +72,24 @@ def user_dir() -> str:
     return os.path.join(paths.data_dir(), USER_SUBDIR)
 
 
+# 草稿层（P3 起）：编辑期间**不碰正式文件**，改动先进这里，退出时由用户决定
+# "保存 / 不保存"。目的很具体 —— 有人手一抖改乱了精校地图，关掉就再也回不去。
+DRAFT_SUFFIX = ".draft.json"
+
+
 def _path(code: str, user: bool) -> str:
     code = str(code or "").strip().upper()
     if not code:
         return ""
     return os.path.join(user_dir() if user else _bundled_dir(), code + ".json")
+
+
+def draft_path(code: str) -> str:
+    """草稿文件的路径（永远在**用户目录**里，随包层没有草稿）。"""
+    code = str(code or "").strip().upper()
+    if not code:
+        return ""
+    return os.path.join(user_dir(), code + DRAFT_SUFFIX)
 
 
 def disabled() -> bool:
@@ -129,15 +148,15 @@ def digest(code: str) -> str:
         return ""
     h = hashlib.sha1()
     found = False
-    for user in (False, True):
-        path = _path(code, user)
+    for tag, path in (("b", _path(code, False)), ("u", _path(code, True)),
+                      ("d", draft_path(code))):
         if not path:
             continue
         _data, mt, size = _read(path)
         if not mt and not size:
             continue
         found = True
-        h.update(("%s|%d|%d\n" % ("u" if user else "b", mt, size)).encode())
+        h.update(("%s|%d|%d\n" % (tag, mt, size)).encode())
     return h.hexdigest()[:12] if found else ""
 
 
@@ -186,10 +205,80 @@ def _merge_items(dst: dict, src) -> None:
         dst[key] = merged
 
 
-def load(code: str, role: str = "") -> dict | None:
-    """两层合并后的编辑数据。`None` = 没有任何可用的编辑文件。
+def _read_draft(code: str) -> dict | None:
+    """草稿文件：`{schema, code, patch: {rooms, items, grid}}`。
 
-    返回：`rooms / hidden / items / reach / grid / files / schema`
+    `patch` 是**补丁的累积**（不是文件内容）：`rooms[name] = null` 表示"这次编辑里
+    把这间房的人工记录作废"，`items[id] = null` 同理。这样退出时把它原样喂给
+    `save()` 就是"把这次编辑写进用户层"，不需要再有第二套合并逻辑。
+    """
+    path = draft_path(code)
+    if not path:
+        return None
+    data, _mt, _size = _read(path)
+    if not isinstance(data, dict):
+        return None
+    patch = data.get("patch")
+    if not isinstance(patch, dict):
+        return None
+    return data
+
+
+def has_draft(code: str) -> bool:
+    path = draft_path(code)
+    return bool(path) and os.path.isfile(path)
+
+
+def _apply_patch(rooms: dict, items: dict, patch: dict, base_rooms: dict,
+                 base_items: dict) -> None:
+    """把一份编辑器补丁叠到合并层上（就地）。
+
+    `base_*` 是**随包层**（含它的角色覆盖）的副本：补丁里的 `null` 不是"删掉这条"，
+    而是"不要本机这条改动" —— 所以要用随包层的值回填，没有才真删。少了这一步，
+    用户点「还原」再保存，房间会从"随包层位置"跳到"算法位置"。
+    """
+    for name, rec in (patch.get("rooms") or {}).items():
+        key = str(name or "").strip().upper()
+        if not key:
+            continue
+        if rec is None:
+            if key in base_rooms:
+                rooms[key] = dict(base_rooms[key])
+            else:
+                rooms.pop(key, None)
+            continue
+        clean = _clean_room(rec)
+        if clean is None:
+            continue
+        cur = dict(rooms.get(key) or {})
+        cur.update(clean)
+        rooms[key] = cur
+    for iid, rec in (patch.get("items") or {}).items():
+        key = str(iid or "").strip()
+        if not key:
+            continue
+        if rec is None:
+            if key in base_items:
+                items[key] = dict(base_items[key])
+            else:
+                items.pop(key, None)
+            continue
+        clean = _clean_items([dict(rec, id=key)])
+        if not clean:
+            continue
+        cur = dict(items.get(key) or {})
+        cur.update(clean[0])
+        cur["id"] = key
+        items[key] = cur
+
+
+def load(code: str, role: str = "") -> dict | None:
+    """三层合并后的编辑数据。`None` = 没有任何可用的编辑文件。
+
+    顺序：**随包 → 用户 → 草稿**。草稿在最上面，所以编辑器里看到的永远是
+    "当前这次编辑之后的样子"，而正式文件在整个编辑过程中一个字节都不动。
+
+    返回：`rooms / hidden / items / reach / grid / files / draft / schema`
     """
     if disabled():
         return None
@@ -202,13 +291,14 @@ def load(code: str, role: str = "") -> dict | None:
     reach: list[str] = []
     grid = None
     files: list[str] = []
+    role_key = _role_key(role)
 
-    for user in (False, True):
-        path = _path(code, user)
-        data, mt, _size = _read(path)
-        if data is None:
-            continue
-        files.append(("user:" if user else "bundled:") + os.path.basename(path))
+    def take(data, tag: str) -> None:
+        """把一层数据合进来（rooms / items / reach / grid / 角色覆盖）。"""
+        nonlocal grid
+        if not isinstance(data, dict):
+            return
+        files.append(tag + code + ".json")
         _merge_rooms(rooms, data.get("rooms"))
         _merge_items(items, data.get("items"))
         for nm in data.get("reach") or []:
@@ -220,22 +310,34 @@ def load(code: str, role: str = "") -> dict | None:
                 grid = float(data["grid"])
             except (TypeError, ValueError):
                 grid = None
-
-    role_key = _role_key(role)
-    if role_key:
-        for user in (False, True):
-            data, _mt, _size = _read(_path(code, user))
-            if data is None:
-                continue
+        if role_key:
             ov = (data.get("roles") or {}).get(role_key)
-            if not isinstance(ov, dict):
-                continue
-            _merge_rooms(rooms, ov.get("rooms"))
-            _merge_items(items, ov.get("items"))
-            for nm in ov.get("reach") or []:
-                nm = str(nm or "").strip().upper()
-                if nm:
-                    reach.append(nm)
+            if isinstance(ov, dict):
+                _merge_rooms(rooms, ov.get("rooms"))
+                _merge_items(items, ov.get("items"))
+                for nm in ov.get("reach") or []:
+                    nm = str(nm or "").strip().upper()
+                    if nm:
+                        reach.append(nm)
+
+    # 1) 随包层（它的结果要留一份当"补丁 null 的回填基准"）
+    take(_read(_path(code, False))[0], "bundled:")
+    base_rooms = {k: dict(v) for k, v in rooms.items()}
+    base_items = {k: dict(v) for k, v in items.items()}
+    # 2) 用户层
+    take(_read(_path(code, True))[0], "user:")
+
+    # 3) 草稿层（P3）：补丁累积，null = 撤销本机那条
+    draft = _read_draft(code)
+    if draft:
+        patch = draft.get("patch") or {}
+        _apply_patch(rooms, items, patch, base_rooms, base_items)
+        if grid is None and patch.get("grid") is not None:
+            try:
+                grid = float(patch["grid"])
+            except (TypeError, ValueError):
+                grid = None
+        files.append("draft:" + code + DRAFT_SUFFIX)
 
     if not files:
         return None
@@ -253,6 +355,7 @@ def load(code: str, role: str = "") -> dict | None:
         "reach": sorted(set(reach)),
         "grid": grid,
         "files": files,
+        "draft": bool(draft),
         "schema": SCHEMA,
     }
 
@@ -337,18 +440,45 @@ def _clean_room(rec) -> dict | None:
 
 
 def _clean_items(items) -> list:
-    """文本框 / 子区域地名（P3 才渲染，P2 只保证不被写坏）。"""
+    """文本框 / 子区域地名（P3 渲染，见 `regmap/items.py`）。
+
+    只留渲染真的会读的字段。三处**收窄**是刻意的：
+
+    * `kind` 只认 `text` / `subLabel` —— 写错的句子会静默变成文本框；
+    * `side` 只认四个方位 —— 写错的方位会退回 `top`（而不是把文字扔到画布外）；
+    * `size` 夹在 4–96 px —— 手滑写成 4000 会让整张图只剩一个字；
+    * `font` 只留字符串（不在这里认名字）：**渲染层**（`regmap/items.py`）会忽略
+      不认识的名字，数据层不该知道有哪些字体内置（那是呈现的事）。
+
+    `dx` / `dy` **不强制**：缺省表示"自动落位"（见 items.py 的模块注释），
+    写了就按写的位置画（`0` 与"没写"是两种意思，所以这里不许补默认值）。
+    """
     out = []
     for i, it in enumerate(items if isinstance(items, (list, tuple)) else []):
         if not isinstance(it, dict):
             continue
         rec = {k: v for k, v in it.items() if k in
-               ("id", "kind", "text", "sub", "anchor", "side", "dx", "dy", "size", "show")}
-        rec["id"] = str(rec.get("id") or "#%d" % i)
+               ("id", "kind", "text", "sub", "anchor", "side", "dx", "dy", "size",
+                "align", "font", "show")}
+        rec["id"] = str(rec.get("id") or "#%d" % i)[:40]
         rec["kind"] = str(rec.get("kind") or "text")
+        if rec["kind"] not in ("text", "subLabel"):
+            rec["kind"] = "text"
         if rec.get("text") is None:
             rec["text"] = ""
         rec["text"] = str(rec["text"])[:200]
+        if rec.get("side") is not None:
+            side = str(rec.get("side")).lower()
+            if side in ("top", "bottom", "left", "right"):
+                rec["side"] = side
+            else:
+                rec.pop("side", None)
+        if rec.get("align") is not None:
+            al = str(rec.get("align")).lower()
+            if al in ("start", "middle", "end"):
+                rec["align"] = al
+            else:
+                rec.pop("align", None)
         for k in ("dx", "dy", "size"):
             if k in rec:
                 v = _num(rec[k])
@@ -356,6 +486,14 @@ def _clean_items(items) -> list:
                     rec.pop(k)
                 else:
                     rec[k] = v
+        if "size" in rec:
+            rec["size"] = max(4.0, min(96.0, rec["size"]))
+        if rec.get("font") is not None:
+            ft = str(rec.get("font") or "").strip()[:40]
+            if ft:
+                rec["font"] = ft
+            else:
+                rec.pop("font", None)
         if "show" in rec:
             rec["show"] = bool(rec.get("show"))
         out.append(rec)
@@ -375,15 +513,19 @@ def _write(path: str, doc: dict) -> None:
     _cache.pop(path, None)          # 立刻失效：同一秒内写两次也要看到新数据
 
 
-def save(code: str, payload: dict, role: str = "") -> dict:
+def save(code: str, payload: dict, role: str = "", draft: bool = False) -> dict:
     """把编辑结果写进**用户层**（`region_data/_editmaps/<CODE>.json`）。
 
     `payload` 只带"这次真的改过的房间"，不是整份文档：
 
         {"rooms": {"GW_A01": {"x": 1.0, "y": 2.0}, "GW_A02": {"hidden": true},
                    "GW_A03": null},          ← null = 删掉本机对它的改动（回到算法/随包层）
-         "items": [...],                     ← 省略则不动（P2 编辑器暂不写）
+         "items": {"t1": {...},              ← 省略则不动
+                   "t2": null},              ← null = 删掉本机这条
          "grid": 1.0}
+
+    `items` 也支持整份数组（脚本 / 导入用）：给了数组就整份替换用户层的 items。
+    编辑器走**增量**那条（`{id: {...} | null}`），理由与 rooms 相同。
 
     为什么不是整份覆盖：用户层是**增量**层。整份覆盖会把随包层里已有的条目在用户层
     复制一遍，之后随包层更新就再也透不过来（用户层赢）。
@@ -395,6 +537,8 @@ def save(code: str, payload: dict, role: str = "") -> dict:
         return {"ok": False, "error": "no_code"}
     if not isinstance(payload, dict):
         return {"ok": False, "error": "bad_payload"}
+    if draft:
+        return _save_draft(code, payload, role)
 
     path = _path(code, True)
     old, _mt, _size = _read(path)
@@ -434,7 +578,32 @@ def save(code: str, payload: dict, role: str = "") -> dict:
     doc["rooms"] = rooms
 
     if "items" in payload:
-        doc["items"] = _clean_items(payload.get("items"))
+        its = payload.get("items")
+        if isinstance(its, dict):
+            # **增量**（编辑器走这条）：`{id: {...}}`，`null` = 删掉这条。
+            # 用户层只存自己改过的条目 —— 与 rooms 同一条纪律。整份覆盖会把随包层
+            # 的条目复制进用户层，之后随包层更新就再也透不过来（用户层赢）。
+            cur: dict = {}
+            for it in _clean_items(doc.get("items") or []):
+                cur[it["id"]] = it
+            for iid, rec in its.items():
+                key = str(iid or "").strip()
+                if not key:
+                    continue
+                if rec is None:
+                    cur.pop(key, None)
+                    continue
+                # 先合并再清洗：`_clean_items` 会给缺失的 `kind` / `text` 补默认值，
+                # 直接清洗一条"只改了 text"的补丁会把 `subLabel` 洗成 `text`。
+                base = dict(cur.get(key) or {})
+                base.update({k: v for k, v in (rec or {}).items() if k != "id"})
+                clean = _clean_items([dict(base, id=key)])
+                if clean:
+                    cur[key] = clean[0]
+            doc["items"] = list(cur.values())
+        else:
+            # 整份（脚本 / 导入用）：数组，逐条清洗
+            doc["items"] = _clean_items(its)
         if not doc["items"]:
             doc.pop("items", None)
 
@@ -465,6 +634,113 @@ def save(code: str, payload: dict, role: str = "") -> dict:
             "disabled": disabled(), "touched": touched}
 
 
+def _save_draft(code: str, payload: dict, role: str = "") -> dict:
+    """把一处改动**累积**进草稿文件（P3）。
+
+    与 `save()` 的区别只有一个：这里不落地，只把补丁叠起来。`null` 在草稿里保留
+    原义（"撤销本机这条"），因为正式层这时候还没变 —— 等到 `commit_draft()` 才真的写。
+    """
+    path = draft_path(code)
+    if not path:
+        return {"ok": False, "error": "no_code"}
+    old = _read_draft(code) or {}
+    patch = dict(old.get("patch") or {})
+    rooms = dict(patch.get("rooms") or {})
+    for name, rec in (payload.get("rooms") or {}).items():
+        key = str(name or "").strip().upper()
+        if not key:
+            continue
+        if rec is None:
+            rooms[key] = None
+            continue
+        clean = _clean_room(rec)
+        if clean is None:
+            continue
+        rooms[key] = dict(rooms.get(key) or {}, **clean)
+    if rooms:
+        patch["rooms"] = rooms
+    if "items" in payload:
+        its = payload.get("items")
+        if isinstance(its, dict):
+            cur = dict(patch.get("items") or {})
+            for iid, rec in its.items():
+                key = str(iid or "").strip()
+                if not key:
+                    continue
+                if rec is None:
+                    cur[key] = None
+                    continue
+                base = dict(cur.get(key) or {})
+                base.update({k: v for k, v in (rec or {}).items() if k != "id"})
+                clean = _clean_items([dict(base, id=key)])
+                if clean:
+                    cur[key] = clean[0]
+            patch["items"] = cur
+        else:
+            # 整份数组在草稿里没有意义（草稿是增量），明确拒绝而不是悄悄丢掉
+            return {"ok": False, "error": "draft_needs_patch"}
+    grid = _num(payload.get("grid"), 0.1, 50.0)
+    if grid is not None:
+        patch["grid"] = grid
+
+    out = {"schema": SCHEMA, "code": code, "space": SPACE,
+           "patch": patch, "updatedAt": _now()}
+    try:
+        _write(path, out)
+    except OSError as exc:
+        return {"ok": False, "error": "write_failed", "detail": str(exc)}
+
+    known = room_names(code)
+    ed = load(code, role) or {}
+    merged_rooms = ed.get("rooms") or {}
+    return {"ok": True, "draft": True, "path": _rel(path),
+            "digest": digest(code), "rooms": len(merged_rooms),
+            "hidden": ed.get("hidden") or [], "disabled": disabled(),
+            "orphans": sorted(nm for nm in merged_rooms if known and nm not in known)}
+
+
+def commit_draft(code: str, role: str = "") -> dict:
+    """把草稿写进**正式用户层**，然后删掉草稿（"保存并退出"走这条）。
+
+    实现上就是把累积的补丁原样交给 `save()` —— 补丁的语义与 `save()` 的 payload
+    完全一致，所以不需要第二套合并逻辑。
+    """
+    code = str(code or "").strip().upper()
+    if not code:
+        return {"ok": False, "error": "no_code"}
+    d = _read_draft(code)
+    if not d:
+        # 没有草稿 = 这次没改任何东西，保存是空操作（不是错误）
+        return {"ok": True, "committed": False, "digest": digest(code),
+                "rooms": 0, "hidden": [], "disabled": disabled(), "orphans": []}
+    patch = d.get("patch") or {}
+    try:
+        res = save(code, patch, role)
+    except Exception as exc:                   # noqa: BLE001
+        return {"ok": False, "error": "commit_failed", "detail": str(exc)}
+    if not res.get("ok"):
+        return res
+    drop_draft(code)                           # 正式层已写，草稿没有存在意义
+    return dict(res, committed=True, digest=digest(code))
+
+
+def drop_draft(code: str) -> dict:
+    """丢掉草稿（"不保存，退出"走这条）。正式文件一个字节都不动。"""
+    code = str(code or "").strip().upper()
+    path = draft_path(code)
+    if not path:
+        return {"ok": False, "error": "no_code"}
+    removed = False
+    try:
+        if os.path.isfile(path):
+            os.remove(path)
+            removed = True
+    except OSError as exc:
+        return {"ok": False, "error": "remove_failed", "detail": str(exc)}
+    _cache.pop(path, None)
+    return {"ok": True, "removed": removed, "digest": digest(code)}
+
+
 def drop(code: str) -> dict:
     """删掉本机用户层（回到随包层 / 算法排布）。"""
     code = str(code or "").strip().upper()
@@ -479,6 +755,15 @@ def drop(code: str) -> dict:
     except OSError as exc:
         return {"ok": False, "error": "remove_failed", "detail": str(exc)}
     _cache.pop(path, None)
+    # 草稿也一起清：「还原整区」如果留下草稿，重开编辑器会看到"已经被还原过"的旧改动
+    dpath = draft_path(code)
+    try:
+        if dpath and os.path.isfile(dpath):
+            os.remove(dpath)
+            removed = True
+    except OSError:
+        pass
+    _cache.pop(dpath, None)
     return {"ok": True, "removed": removed, "digest": digest(code)}
 
 
@@ -506,11 +791,53 @@ def doc(code: str, role: str = "") -> dict:
     known = room_names(code)
     per = {}
     user_rooms: dict = {}
+    bundled_items: list = []
     for user in (False, True):
         data, _mt, _size = _read(_path(code, user))
         per["user" if user else "bundled"] = int(len((data or {}).get("rooms") or {}))
         if user:
             user_rooms = dict((data or {}).get("rooms") or {})
+        else:
+            # 随包层的条目**删不掉**（增量层只能覆盖，没有墓碑）。编辑器据此
+            # 把"删除"按钮对它们禁用，而不是让用户点一下没反应。
+            bundled_items = [str(it.get("id") or "") for it in
+                             ((data or {}).get("items") or []) if isinstance(it, dict)]
+    # 草稿存在时，`user` 必须带上草稿的效果 —— 否则重开编辑器（或崩溃后恢复）时
+    # 画布显示的是"用户层 + 草稿"，而本地真值 `userRooms` 只有用户层，
+    # 下一次提交就会把草稿的改动整片抹掉。
+    # 这里**不回填随包层**（与 `load()` 不同）：`user` 的语义是"本机用户层有什么"，
+    # 混进随包层的条目会在保存时被复制进用户层。
+    draft = _read_draft(code)
+    udata, _mt, _size = _read(_path(code, True))
+    uitems = {str(it.get("id") or ""): it
+              for it in ((udata or {}).get("items") or []) if isinstance(it, dict)}
+    if draft:
+        patch = draft.get("patch") or {}
+        for nm, rec in (patch.get("rooms") or {}).items():
+            key = str(nm or "").strip().upper()
+            if not key:
+                continue
+            if rec is None:
+                user_rooms.pop(key, None)
+                continue
+            clean = _clean_room(rec)
+            if clean is None:
+                continue
+            user_rooms[key] = dict(user_rooms.get(key) or {}, **clean)
+        for iid, rec in (patch.get("items") or {}).items():
+            key = str(iid or "").strip()
+            if not key:
+                continue
+            if rec is None:
+                uitems.pop(key, None)
+                continue
+            base = dict(uitems.get(key) or {})
+            base.update({k: v for k, v in (rec or {}).items() if k != "id"})
+            clean = _clean_items([dict(base, id=key)])
+            if clean:
+                uitems[key] = clean[0]
+    user_items = list(uitems.values())
+
     orphans = sorted(nm for nm in (ed.get("rooms") or {}) if known and nm not in known)
     return {
         "ok": True,
@@ -524,7 +851,14 @@ def doc(code: str, role: str = "") -> dict:
         # `user` = **本机用户层**的原始房间表（未与随包层合并）。
         # 编辑器把它当"本地真值"：保存时按它算增量，绝不把随包层的条目复制进用户层。
         "user": user_rooms,
+        # 本机用户层的 items（含草稿效果）：与 `user` 同一用途 —— 编辑器据此算增量。
+        "userItems": user_items,
         "items": ed.get("items") or [],
+        # 有没有未保存的草稿（编辑器打开时据此提示"恢复上次改动"）
+        "draft": bool(ed.get("draft")),
+        # 哪些条目来自随包层（`data/editmaps/`）。它们可以改、可以隐藏，但删不掉 ——
+        # 增量层没有"删除随包条目"的表达（与房间只能"还原"同一个道理）。
+        "bundledItems": bundled_items,
         "files": ed.get("files") or [],
         "layers": per,
         "orphans": orphans,
@@ -561,7 +895,9 @@ def _overlaps(nodes: list[dict]) -> int:
 def pinned(code: str, role: str = "") -> dict:
     """给布局用的锚点：`{房号: (x, y)}`。只取显式写了坐标的房间。
 
-    布局拿到它就把这些房间钉住，其余房间绕着它们摆（见 `layout.build` 的 `pinned`）。
+    用法是**布局之后**再钉：`settle()` 把这份表交给 `layout._relax(pinned=...)`，
+    其余房间绕着它们收一遍（`build()` 本身不接收钉住名单 —— 算法排布那一步
+    还不知道人工位置，也不需要知道）。
     """
     ed = load(code, role)
     if not ed:

@@ -31,7 +31,9 @@ import { useMap } from './map.js'
 import { useConfig } from './config.js'
 import { useUi } from './ui.js'
 import { regmapMap, regmapSvg } from '../api/regmap.js'
-import { editmapGet, editmapPut, editmapDrop } from '../api/editmap.js'
+import {
+  editmapGet, editmapPut, editmapDrop, editmapCommitDraft, editmapDropDraft
+} from '../api/editmap.js'
 import { bgMapOf } from '../domain/mapPalette.js'
 
 const UNDO_MAX = 60
@@ -77,8 +79,19 @@ export const useEditMap = defineStore('editmap', {
     /* 人工数据（用户层真值） */
     userRooms: {},     // {房号: {x,y,hidden}}
     savedRooms: {},    // 上次写盘后的快照，用来算增量
+    /* 草稿（P3）：编辑期间只写 `<CODE>.draft.json`，退出时才决定要不要落正式文件。
+       `hasDraft` 只表示"磁盘上有草稿"，用来在打开时提示"恢复上次改动"。 */
+    hasDraft: false,
     hiddenList: [],    // 服务端合并后的"不显示"名单（随包层也可能隐）
+    /* 文本框 / 子区域地名（P3）。`items` 是**合并层**（随包 + 本机），渲染用的就是它；
+       `savedItems` 是上次写盘后的快照，用来算增量；`bundledItems` 是本机删不掉的
+       那几条（来自随包层 —— 增量层没有"删除随包条目"的表达）。 */
     items: [],
+    savedItems: [],
+    bundledItems: [],
+    selectedItem: '',
+    itemWarn: [],      // 自动落位没找到空位的 id（后端算的，只提示）
+    itemsHidden: 0,    // 锚房间不在图上的条数
     grid: 1,
 
     /* 来源与诊断 */
@@ -149,12 +162,83 @@ export const useEditMap = defineStore('editmap', {
       this.redo = []
       this.userRooms = {}
       this.savedRooms = {}
+      this.items = []
+      this.savedItems = []
+      this.bundledItems = []
+      this.selectedItem = ''
+      this.itemWarn = []
+      this.itemsHidden = 0
       const ok = await this.load()
       if (ok) await this.render(true)
       return ok
     },
 
-    close() {
+    /* 退出编辑器（会先问"保存吗"）。返回 `true` = 真的退出了。 */
+    async exit() {
+      const ui = useUi()
+      if (!this.active) return true
+      /* 没有任何改动：不打扰。`hasDraft` 为真说明磁盘上还躺着上次的草稿，
+         那必须问 —— 否则"打开看一眼再退出"会把上次的改动悄悄带进正式层。 */
+      if (!this.dirty && !this.hasDraft) {
+        this._closeNow()
+        return true
+      }
+      return new Promise((resolve) => {
+        ui.confirm({
+          title: '保存这次编辑吗？',
+          text: '「保存」写入本机编辑文件；「不保存」丢弃这次的全部改动'
+            + '（房间位置、显隐、文本框与地名），回到打开编辑器之前的样子。',
+          okText: '保存',
+          skipText: '不保存',
+          cancelText: '继续编辑',
+          onOk: () => { this._saveAndExit().then((ok) => { if (ok) resolve(true) }) },
+          onSkip: () => { this._discardAndExit().then(() => resolve(true)) },
+          onCancel: () => resolve(false)
+        })
+      })
+    },
+
+    async _saveAndExit() {
+      const ui = useUi()
+      const ok = await this.commit()
+      if (!ok) {
+        /* 写草稿失败：**不退出**。让人带着"以为存上了"的记忆关掉编辑器是最坏的结果。 */
+        ui.showToast('保存失败，没有退出；改动还在编辑器里')
+        return false
+      }
+      const res = await editmapCommitDraft(this.code, this.role)
+      if (!res || !res.ok) {
+        ui.showToast('写入编辑文件失败：' + ((res && (res.error || res.detail)) || '未知错误'))
+        return false
+      }
+      this.hasDraft = false
+      this.savedRooms = clone(this.userRooms)
+      this.savedItems = clone(this.items)
+      this._closeNow()
+      ui.showToast('已保存')
+      return true
+    },
+
+    async _discardAndExit() {
+      const ui = useUi()
+      const res = await editmapDropDraft(this.code, this.role)
+      if (!res || !res.ok) {
+        ui.showToast('丢弃草稿失败：' + ((res && (res.error || res.detail)) || '未知错误'))
+        return false
+      }
+      this.hasDraft = false
+      this.userRooms = {}
+      this.savedRooms = {}
+      this.items = []
+      this.savedItems = []
+      this.dirty = false
+      this._closeNow()
+      ui.showToast('已丢弃这次编辑')
+      return true
+    },
+
+    /* 真正的收尾（不问、不写盘）。卸载时用它 —— 那时候弹窗已经来不及交互了。 */
+    _closeNow() {
       const map = useMap()
       const had = this.touched
       this.active = false
@@ -164,9 +248,10 @@ export const useEditMap = defineStore('editmap', {
       this.nodeMap = {}
       this.selected = ''
       this.selection = []
+      this.selectedItem = ''
       this.touched = false
       /* 退出后普通地图**必须**重取一次，不能只在 dirty 时重取：
-         `dirty` 在每次提交落盘后就清零了（改动是即时的），按它判断会让
+         `dirty` 在每次提交后就清零了（改动即时写进草稿），按它判断会让
          "保存完就退出"变成一次空操作 —— 被勾掉的房间还画在图上（实测踩到）。 */
       if (map.isOpen && map.code === this.code) map.reloadGeometry(true)
       this.dirty = false
@@ -194,16 +279,24 @@ export const useEditMap = defineStore('editmap', {
       }
       this.grid = Number(r.grid) > 0 ? Number(r.grid) : 1
       this.hiddenList = (r.hidden || []).slice()
-      this.items = r.items || []
+      this.items = clone(r.items || [])   // 深拷贝：下面要就地改条目
+      this.savedItems = clone(this.items)
+      this.bundledItems = (r.bundledItems || []).slice()
       this.layers = r.layers || { bundled: 0, user: 0 }
       this.files = r.files || []
       this.orphans = r.orphans || []
       this.disabled = !!r.disabled
       this.userRooms = clone(r.user || {})
       this.savedRooms = clone(r.user || {})
+      this.savedItems = clone(r.userItems || this.items)
+      this.hasDraft = !!r.draft
       this.dirty = false
       if (this.disabled) {
         ui.showToast('设置里勾了「只用算法地图」，编辑器改动暂时不会生效')
+      } else if (this.hasDraft) {
+        /* 上次没在退出时做选择（关窗口 / 崩溃）。改动还在草稿里，直接接着用 ——
+           比弹一个"要不要恢复"更少打扰，而且用户随时能在退出时选择丢弃。 */
+        ui.showToast('已恢复上次未保存的改动（退出时可选择保存或丢弃）')
       }
       return true
     },
@@ -254,7 +347,10 @@ export const useEditMap = defineStore('editmap', {
         x: Number(n.x) || 0,
         y: Number(n.y) || 0,
         w: Number(n.w) || 0,
-        h: Number(n.h) || 0
+        h: Number(n.h) || 0,
+        /* 子区域名（P3）：加地名时按它挑默认锚房间，「子区域」下拉也用它去重。
+           没有子区域数据的区（如 GW）这里是空串 —— 那时侧栏只给「+ 文本框」。 */
+        sub: String((n.anno && n.anno.sub) || '')
       }))
       const idx = {}
       nodes.forEach((n) => { idx[n.name] = n })
@@ -267,6 +363,8 @@ export const useEditMap = defineStore('editmap', {
       this.origin = Array.isArray(s.origin) ? s.origin : [0, 0]
       this.pad = Number(s.pad) || 0
       this.curve = s.curve || {}
+      this.itemWarn = (s.itemWarn || []).slice()
+      this.itemsHidden = Number(s.itemsHidden) || 0
       this.overlaps = this._overlaps(nodes)
       this.editedCount = Object.keys(this.userRooms).length
       this.keepView = !!keepView
@@ -293,7 +391,7 @@ export const useEditMap = defineStore('editmap', {
     /* ---------------- 写 ---------------- */
 
     _snapshot() {
-      return { rooms: clone(this.userRooms), grid: this.grid }
+      return { rooms: clone(this.userRooms), items: clone(this.items), grid: this.grid }
     },
 
     _pushUndo() {
@@ -319,13 +417,38 @@ export const useEditMap = defineStore('editmap', {
       return patch
     },
 
+    /* items 的增量：`{id: {...} | null}`。与 rooms 同一套思路 ——
+       用户层只留"本机改过的那几条"，整份发送会把随包层的条目复制进用户层。 */
+    _itemsPatch() {
+      const now = {}
+      this.items.forEach((it) => { if (it && it.id) now[String(it.id)] = it })
+      const out = {}
+      let any = false
+      const ids = new Set(Object.keys(now).concat(this.savedItems.map((x) => String(x && x.id))))
+      ids.forEach((id) => {
+        if (!id) return
+        const a = now[id]
+        const b = this.savedItems.find((x) => String(x && x.id) === id)
+        if (!a) { out[id] = null; any = true; return }
+        /* 逐字段比：拖动只改 dx/dy，不该因为一次重排把整条都重发 ——
+           它们最后都会落盘，但"没变就不发"能让 items 的增量仍然只含真改动。 */
+        if (!b || JSON.stringify(a) !== JSON.stringify(b)) { out[id] = Object.assign({}, a); any = true }
+      })
+      return any ? out : null
+    },
+
     async commit() {
       const ui = useUi()
       const patch = this._patch()
-      if (!Object.keys(patch).length) return true
+      const its = this._itemsPatch()
+      if (!Object.keys(patch).length && !its) return true
 
+      const payload = { rooms: patch, grid: this.grid }
+      if (its) payload.items = its
       this.saving = true
-      const run = () => editmapPut(this.code, this.role, { rooms: patch, grid: this.grid })
+      /* **写草稿**（P3）：正式文件在整个编辑过程中一个字节都不动。
+         退出时 `exit()` 会问"保存吗"，保存才 `commitDraft()` 落正式文件。 */
+      const run = () => editmapPut(this.code, this.role, payload, true)
       chain = chain.then(run, run)
       let res = null
       try {
@@ -340,7 +463,9 @@ export const useEditMap = defineStore('editmap', {
         return false
       }
       this.commits++
+      this.hasDraft = true
       this.savedRooms = clone(this.userRooms)
+      this.savedItems = clone(this.items)
       this.hiddenList = (res.hidden || []).slice()
       this.orphans = res.orphans || []
       this.dirty = false
@@ -352,9 +477,10 @@ export const useEditMap = defineStore('editmap', {
 
     /* ---------------- 编辑动作 ---------------- */
 
-    /* 当前工具（B2）。把"文本框"排在外面的原因是它还没做（P3）。 */
+    /* 当前工具（B2 / P3）。四个都在用了，别再加"还没做的就先挡住"那种分支 ——
+       挡住的代价是快捷键按下去毫无反应，比给一句提示更糟。 */
     setTool(id) {
-      const ok = ['move', 'marquee', 'hand']
+      const ok = ['move', 'marquee', 'text', 'hand']
       if (ok.indexOf(String(id)) < 0) return false
       this.tool = String(id)
       return true
@@ -367,6 +493,9 @@ export const useEditMap = defineStore('editmap', {
        `selected` 始终指向"最后点的那一间"，选区为空时清空。 */
     setSelected(name, mode) {
       const nm = String(name || '').toUpperCase()
+      /* 选房间就放下文字选中：两边都高亮时，右栏两处属性同时亮着，
+         Delete 删谁说不清（门禁里也查不到这种"看起来都对"的歧义）。 */
+      this.selectedItem = ''
       if (!nm) {
         this.selected = ''
         this.selection = []
@@ -392,6 +521,7 @@ export const useEditMap = defineStore('editmap', {
 
     /* 整批替换选区（选框用：一次给全量，避免逐间 toggle） */
     selectMany(list, mode) {
+      this.selectedItem = ''
       const names = []
       ;(list || []).forEach((x) => {
         const nm = String(x || '').toUpperCase()
@@ -577,6 +707,7 @@ export const useEditMap = defineStore('editmap', {
       this.redo.push(this._snapshot())
       const s = this.undo.pop()
       this.userRooms = s.rooms
+      if (s.items) this.items = s.items
       this.grid = s.grid
       this.dirty = true
       return this.commit()
@@ -587,7 +718,108 @@ export const useEditMap = defineStore('editmap', {
       this.undo.push(this._snapshot())
       const s = this.redo.pop()
       this.userRooms = s.rooms
+      if (s.items) this.items = s.items
       this.grid = s.grid
+      this.dirty = true
+      return this.commit()
+    },
+
+    /* ---------------- 文本框 / 子区域地名（P3） ----------------
+     *
+     * 三种落位状态，别混：
+     *   · **没有 `dx`/`dy`** → 自动落位（后端扫空位，房间动它跟着动）；
+     *   · **有 `dx`/`dy`**   → 用户摆过的显式位置（后端不再避让）；
+     *   · **没有 `anchor`**  → 自由文本框，`dx`/`dy` 就是绝对布局坐标。
+     *
+     * 所以"拖动一条文字"= 给它写上显式的 dx/dy；"还原"= 把这两个字段删掉，
+     * 回到自动落位。这也是 `updateItem` 允许 patch 值为 `undefined` 的原因。
+     */
+
+    selectItem(id) {
+      const key = String(id || '')
+      this.selectedItem = key
+      /* 与房间选区互斥：同时选着一间房和一条文字，右栏两处都在高亮，
+         键盘 Delete 该删谁就说不清了。 */
+      if (key) {
+        this.selected = ''
+        this.selection = []
+      }
+      return key
+    },
+
+    /* 生成一个没被占用的 id。用 `t` / `s` 前缀 + 递增，人看文件时能一眼分出类型。 */
+    _nextItemId(prefix) {
+      const used = {}
+      this.items.forEach((it) => { if (it && it.id) used[String(it.id)] = true })
+      let n = 1
+      while (used[prefix + n]) n++
+      return prefix + n
+    },
+
+    itemById(id) {
+      const key = String(id || '')
+      return this.items.find((x) => String(x && x.id) === key) || null
+    },
+
+    /* 随包层的条目删不掉（增量层没有"删除随包条目"的表达，与房间只能"还原"同理）。 */
+    isBundledItem(id) {
+      return this.bundledItems.indexOf(String(id || '')) >= 0
+    },
+
+    /* 新建。`rec` 里给了 `anchor` 就是"绑在房间上的注释/地名"，没给就是自由文本。 */
+    async addItem(rec) {
+      const draft = Object.assign({ kind: 'text' }, rec || {})
+      const id = this._nextItemId(draft.kind === 'subLabel' ? 's' : 't')
+      const it = Object.assign({ text: '文字', show: true }, draft, { id })
+      this._pushUndo()
+      this.items = this.items.concat([it])
+      this.selectedItem = id
+      this.selected = ''
+      this.selection = []
+      this.dirty = true
+      await this.commit()
+      return id
+    },
+
+    /* 改一条。`patch` 里的 `undefined` = 删掉这个字段（"还原成自动落位"就靠它）。 */
+    async updateItem(id, patch) {
+      const key = String(id || '')
+      const at = this.items.findIndex((x) => String(x && x.id) === key)
+      if (at < 0) return false
+      const next = Object.assign({}, this.items[at], patch || {})
+      Object.keys(next).forEach((k) => { if (next[k] === undefined) delete next[k] })
+      this._pushUndo()
+      this.items.splice(at, 1, next)
+      this.dirty = true
+      return this.commit()
+    },
+
+    /* 拖动落点 → 显式 dx/dy。`dx/dy` 是**布局单位**，由调用方按新增的锚点算好。 */
+    async moveItem(id, dx, dy) {
+      const patch = {}
+      if (Number.isFinite(Number(dx))) patch.dx = r3(dx)
+      if (Number.isFinite(Number(dy))) patch.dy = r3(dy)
+      if (!Object.keys(patch).length) return false
+      return this.updateItem(id, patch)
+    },
+
+    /* 回到自动落位：删掉 dx / dy / align，只留 anchor + side。 */
+    async autoItem(id) {
+      return this.updateItem(id, { dx: undefined, dy: undefined, align: undefined })
+    },
+
+    async removeItem(id) {
+      const ui = useUi()
+      const key = String(id || '')
+      if (this.isBundledItem(key)) {
+        ui.showToast('这条来自随包层，只能改或隐藏，删不掉')
+        return false
+      }
+      const at = this.items.findIndex((x) => String(x && x.id) === key)
+      if (at < 0) return false
+      this._pushUndo()
+      this.items.splice(at, 1)
+      if (this.selectedItem === key) this.selectedItem = ''
       this.dirty = true
       return this.commit()
     },
@@ -616,6 +848,10 @@ export const useEditMap = defineStore('editmap', {
       }
       this.userRooms = {}
       this.savedRooms = {}
+      this.items = []
+      this.savedItems = []
+      this.selectedItem = ''
+      this.hasDraft = false
       this.dirty = false
       await this.load()
       await this.render(true)
@@ -623,13 +859,24 @@ export const useEditMap = defineStore('editmap', {
       return true
     },
 
-    /* 显式「保存」：已经没有待写的增量时，就只做一次确认与诊断。 */
+    /* 「保存」：把草稿写进正式编辑文件（可以继续编辑；之后的改动又是新草稿）。 */
     async save() {
       const ui = useUi()
       const ok = await this.commit()
       if (!ok) return false
+      if (this.hasDraft) {
+        const res = await editmapCommitDraft(this.code, this.role)
+        if (!res || !res.ok) {
+          ui.showToast('写入编辑文件失败：' + ((res && (res.error || res.detail)) || '未知错误'))
+          return false
+        }
+        this.hasDraft = false
+        /* 正式层换了（草稿删了），缓存键跟着变；重取一次让图与磁盘对齐 */
+        await this.render(true)
+      }
       const parts = [Object.keys(this.userRooms).length + ' 间人工坐标']
       if (this.hiddenList.length) parts.push(this.hiddenList.length + ' 间不显示')
+      if (this.items.length) parts.push(this.items.length + ' 条文字')
       if (this.overlaps) parts.push('仍有 ' + this.overlaps + ' 处重叠')
       ui.showToast('已保存 · ' + parts.join(' · '))
       return true

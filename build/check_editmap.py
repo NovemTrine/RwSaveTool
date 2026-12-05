@@ -222,12 +222,18 @@ def check_file(path: str, rep: Report, known: dict[str, set[str]]) -> None:
 
 
 def _collect(repo_only: bool) -> list[str]:
+    """要校验的编辑文件。
+
+    **跳过 `*.draft.json`**（P3）：草稿是"补丁的累积"，不是文件内容 ——
+    它没有 `rooms` / `items` 同级字段，拿去当正式文件校验只会误报。
+    草稿的合法性由 `check_edit_p2` 在编辑器流程里验证。
+    """
     files = sorted(glob.glob(os.path.join(paths.resource("data", "editmaps"), "*.json")))
     if not repo_only:
         from core import editmap
 
         files += sorted(glob.glob(os.path.join(editmap.user_dir(), "*.json")))
-    return files
+    return [f for f in files if not f.endswith(".draft.json")]
 
 
 def main() -> int:

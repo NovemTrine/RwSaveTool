@@ -1,4 +1,4 @@
-/* 地图配色：兜底色板、色卡项、经典预设、以及「背景结构色」的 JS 版。
+/* 地图配色：兜底色板、色卡项、以及「背景结构色」的 JS 版。
  *
  * 这几张表必须与后端 / 旧界面逐字一致：
  *   · `RG_ITEMS` 的键就是 CSS 变量 `--rg-<key>`，少一个那一路颜色就落回浏览器默认；
@@ -6,6 +6,9 @@
  *     否则改背景色时会出现「地板变了、暗部没变」的两层色（V1.24 №4）。
  *
  * ⚠️ `STRUCT_V` / `STRUCT_S` 改一处必须改两处（Python 的 STRUCT_V/STRUCT_S 与这里）。
+ *
+ * 「经典」预设（`RG_CLASSIC`）在 1.5.0（B3）删掉了：它只是把 16 个色**写进配置**，
+ * 删按钮不影响任何数据 —— 用过它的用户那套色仍然生效，那是当时的显式选择，别当 bug。
  */
 
 export const RG_FALLBACK = {
@@ -24,14 +27,6 @@ export const RG_ITEMS = [
   ['sand', '沙/雪'], ['link', '连线'], ['door', '门点'],
   ['seen', '探索框'], ['anno', '子区域名']
 ]
-
-/* 「经典」预设：V1.14 之前那套青底黄管，留着做 A/B 对照；不进默认路径。 */
-export const RG_CLASSIC = {
-  sheet: '#0a0d12', air: '#75ced5', solid: '#1a2031', c: '#3f7f88', b: '#d5f4f7',
-  p: '#e8c65a', x: '#5ec46e', d: '#c07ae0', k: '#6f9bff', s: '#2b3444',
-  link: '#3f6f7a', door: '#9fe8ef', seen: '#9fe8ef',
-  water: '#3f86c4', acid: '#8fc63d', sand: '#d8bf86', anno: '#e8f4f7'
-}
 
 export function defaultPalette() {
   const out = {}

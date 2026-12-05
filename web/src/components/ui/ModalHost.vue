@@ -65,7 +65,13 @@ watch(() => !!ui.modal, (open) => {
 </script>
 
 <template>
-  <div id="modal" class="modal" :hidden="!ui.modal" @click.self="close">
+  <div
+    id="modal"
+    class="modal"
+    :class="{ full: ui.modal && ui.modal.full }"
+    :hidden="!ui.modal"
+    @click.self="close"
+  >
     <div id="modal-card" class="modal-card" :class="{ narrow: ui.modal && ui.modal.narrow, full: ui.modal && ui.modal.full }">
       <div class="modal-head">
         <div>

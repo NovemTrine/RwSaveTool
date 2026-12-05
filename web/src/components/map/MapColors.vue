@@ -1,27 +1,34 @@
 <script setup>
-/* 地图「设置」浮层：本区色卡 + 连线/杆子 + 标注 + 背景取色。
+/* 「颜色和连线」面板 —— B3 从「设置」浮层迁过来的三块，现在只挂在**编辑器右栏**。
  *
- * 四组设置的作用面完全不同，混在一起最容易改错：
+ *   1. **调色板（16 项）** —— 整区统一，写 `--rg-*` 到 `#geo-wrap`，纯 CSS 变量；
+ *   2. **连线 / 杆子（6 滑杆）** —— 进 `regmap_svg` 的参数，**要重新取图**（布局缓存命中）；
+ *   3. **背景取色（按组）** —— **不重新取图**，只改每间房 `<g>` 的 `--rg-air` / `--rg-cg`。
  *
- *   · **色卡（16 项）** —— 整区统一，写 `--rg-*` 到 `#geo-wrap`，纯 CSS 变量；
- *   · **连线 / 杆子 / 引擎** —— 进 `regmap_svg` 的参数，**要重新取图**（布局缓存命中，只重拼串）；
- *   · **标注（子区域色 / 子区域名）** —— 同上，也要重新取图；
- *   · **背景取色（按组）** —— **不重新取图**，只改每间房 `<g>` 的 `--rg-air` / `--rg-cg`。
- *     这是 V1.24 的核心修复：以前改一次颜色要重算 1–2 秒并整块换 DOM，
- *     看起来像"地图重画了一遍、房间还换了位置"。
+ * 三条从旧实现继承、改动前必读的约定：
+ *
+ * 1. **配置键沿用** `regmapColors` / `regmapCurve` / `regmapBgOverride`。
+ *    新开一套会让「地图页调过的色」和「编辑器里调的色」分叉 —— 两边读的是同一份 config。
+ * 2. **`c`（背景结构）默认下发空值**：只有用户改过才设 `--rg-c`，否则会盖掉每间房
+ *    按子区域派生的 `--rg-cg`（V1.24 №9b 修的就是这个）。
+ * 3. **「经典」预设已删**（B3）。它当年是"把 16 个色**写进配置**"，所以删按钮不会
+ *    清掉老用户那套色 —— 那是当时的显式选择，继续生效是对的，别当 bug 修。
+ *    「默认」保留同一段逻辑，改名「还原本区配色」；双击单个色块只恢复那一项。
  */
 import { computed, ref, watch } from 'vue'
 import { useMap } from '../../stores/map.js'
 import { useConfig } from '../../stores/config.js'
-import { RG_ITEMS, RG_CLASSIC, RG_FALLBACK, paletteOf, bgMapOf } from '../../domain/mapPalette.js'
-import { curveOf, annoOf, CURVE_DEF, ANNO_DEF } from '../../api/regmap.js'
+import { RG_ITEMS, RG_FALLBACK, paletteOf, bgMapOf } from '../../domain/mapPalette.js'
+import { curveOf } from '../../api/regmap.js'
 
 const props = defineProps({
+  /* 「颜色和连线」是否展开。收起时不刷新内部状态，展开时再对齐一次。 */
   open: { type: Boolean, default: false },
+  /* 写 `--rg-*` 的落点。不传就自己找 `#geo-wrap`（编辑器是它的子节点，变量能继承进去）。 */
   setVar: { type: Function, default: null },
+  /* 背景取色上屏。不传就什么都不做（面板仍会写配置）。 */
   applyBg: { type: Function, default: null }
 })
-const emit = defineEmits(['close'])
 
 const map = useMap()
 const config = useConfig()
@@ -30,18 +37,12 @@ const code = computed(() => map.code)
 const pal = computed(() => paletteOf(config.getUi('regmapColors', {}), code.value))
 const custom = ref({})
 const cv = ref(curveOf({}))
-const ann = ref(annoOf(null))
-const engine = ref('')
 const bg = ref({})
 
-/* 三项设置的真值在 store（会话级），不在 config —— 见 stores/map.js 的说明：
-   旧界面启动时不回填这三项，迁移要保持一致。 */
 function refresh() {
   const all = config.getUi('regmapColors', {}) || {}
   custom.value = Object.assign({}, all[code.value] || {})
   cv.value = curveOf(map.curve)
-  ann.value = annoOf(map.anno)
-  engine.value = map.engine || ''
   bg.value = bgMapOf(config.getUi('regmapBgOverride', {}), code.value)
 }
 
@@ -50,9 +51,17 @@ watch(code, () => refresh())
 
 /* ---------------- 色卡 ---------------- */
 
+function setVar(name, value) {
+  if (props.setVar) { props.setVar(name, value); return }
+  const el = document.getElementById('geo-wrap')
+  if (!el) return
+  if (value) el.style.setProperty(name, value)
+  else el.style.removeProperty(name)
+}
+
 function setColor(key, value) {
   custom.value = Object.assign({}, custom.value, { [key]: value })
-  if (props.setVar) props.setVar('--rg-' + key, value)
+  setVar('--rg-' + key, value)
 }
 
 function saveColors() {
@@ -61,18 +70,25 @@ function saveColors() {
   config.patchUi({ regmapColors: all })
 }
 
-function preset(kind) {
+/* 还原整区配色（原「默认」）：清掉本区自定义，回落到后端按区域调色板派生。
+   这是 16 项里改坏了之后**唯一**的界面内退路，别当"预设按钮"删掉。 */
+function resetPalette() {
   const all = Object.assign({}, config.getUi('regmapColors', {}) || {})
-  if (kind === 'classic') {
-    const next = {}
-    RG_ITEMS.forEach((it) => { next[it[0]] = RG_CLASSIC[it[0]] || RG_FALLBACK[it[0]] })
-    all[code.value] = next
-    custom.value = Object.assign({}, next)
-  } else {
-    /* 「默认」干的就是原来「还原」的事：清掉本区自定义，回到后端按区域调色板提取 */
-    delete all[code.value]
-    custom.value = {}
-  }
+  delete all[code.value]
+  custom.value = {}
+  config.patchUi({ regmapColors: all })
+  syncPaletteVars()
+}
+
+/* 双击色块 = 只把这一项恢复自动（16 项里改错一个不用全清）。 */
+function clearColor(key) {
+  if (!custom.value[key]) return
+  const next = Object.assign({}, custom.value)
+  delete next[key]
+  custom.value = next
+  const all = Object.assign({}, config.getUi('regmapColors', {}) || {})
+  if (Object.keys(next).length) all[code.value] = next
+  else delete all[code.value]
   config.patchUi({ regmapColors: all })
   syncPaletteVars()
 }
@@ -80,15 +96,14 @@ function preset(kind) {
 /* 把整张色卡刷到 wrap 上。`c`（背景结构）为空时要**移除**变量，
    否则会盖掉每间房按子区域派生的 `--rg-cg`。 */
 function syncPaletteVars() {
-  if (!props.setVar) return
   const p = pal.value
   RG_ITEMS.forEach((it) => {
     const v = it[0] === 'c' ? (custom.value.c || '') : (p[it[0]] || '')
-    props.setVar('--rg-' + it[0], v || null)
+    setVar('--rg-' + it[0], v || null)
   })
 }
 
-/* ---------------- 连线 / 引擎 ---------------- */
+/* ---------------- 连线 / 杆子 ---------------- */
 
 const ROWS = [
   { key: 'k', label: '曲率', id: 'gc-k', min: 0, max: 1.2, step: 0.02 },
@@ -115,31 +130,9 @@ function onSlideEnd(key, ev) {
   map.setCurve(Object.assign({}, cv.value, { [key]: v }))
 }
 
-function onMode(ev) {
-  applyCurve('mode', ev.target.value)
-}
-
 function resetCurve() {
-  /* 三个地方要一起回到默认：面板上的滑杆/下拉（cv / engine）、store、后端配置。
-     只改 store 的话，下拉还停在用户刚选的那一项 —— 看着像没还原。 */
   cv.value = curveOf({})
-  engine.value = ''
   map.setCurve({})
-  map.setEngine('')
-}
-
-function onEngine(ev) {
-  applyCurve('engine', ev.target.value)
-}
-
-/* ---------------- 标注 ---------------- */
-
-function onAnno(key, checked) {
-  map.setAnno(Object.assign({}, ann.value, { [key]: checked ? 1 : 0 }))
-}
-
-function resetAnno() {
-  map.setAnno(null)
 }
 
 /* ---------------- 背景取色（不重取图） ---------------- */
@@ -175,26 +168,13 @@ function resetBg() {
   if (props.applyBg) props.applyBg()
 }
 
-function onOther(ev) {
-  map.setOther(ev.target.checked)
-}
-
 const note = computed(() => '只影响 ' + code.value + '；可通行与背景结构默认取区域调色板')
 
-/* 回归钩子用：等价于「拖滑杆 + change」与「点勾选框」。
-   走同一条写入路径（patchUi → reloadGeometry），不另开一条捷径。 */
-/* `applyCurve` 同时是 `__rwTest.geoSet(key, value)` 的落点，所以它得认三种值：
- *   engine → 走 setEngine（它是**独立**的 regmap_svg 参数，不在 curve 里）
- *   mode   → 字符串（'normal' | 'center' | 'straight'），不能 parseFloat
- *   其余   → 数字滑杆
- * 以前一律 `parseFloat`，于是 `geoSet('mode','straight')` 写进去的是 NaN、
- * `geoSet('engine','legacy')` 干脆没人接 —— check_regmap_tune 的三条就是这么红的。 */
+/* 回归钩子用：等价于「拖滑杆 + change」。
+ *   mode → 字符串（'normal' | 'center' | 'straight'），不能 parseFloat
+ *   其余 → 数字滑杆
+ * 以前一律 `parseFloat`，于是 `geoSet('mode','straight')` 写进去的是 NaN。 */
 function applyCurve(key, value) {
-  if (key === 'engine') {
-    engine.value = String(value || '')
-    map.setEngine(engine.value)
-    return cv.value
-  }
   const next = Object.assign({}, cv.value)
   next[key] = key === 'mode' ? String(value || 'normal') : parseFloat(value)
   if (key === 'mode' && ['normal', 'center', 'straight'].indexOf(next[key]) < 0) next[key] = 'normal'
@@ -203,39 +183,35 @@ function applyCurve(key, value) {
   return next
 }
 
-function applyAnno(key, on) {
-  const next = Object.assign({}, ann.value, { [key]: on ? 1 : 0 })
-  ann.value = next
-  map.setAnno(next)
-  return next
-}
-
-function refreshPanel() { refresh() }
-
 /* 当前编辑中的覆盖表 —— 背景取色要**立刻**上屏，不能等 patchUi 落盘后
    再让 applyBgDom 去读配置（那样读到的是上一版，表现为"拖了没反应"）。 */
 function currentBg() { return bg.value }
 
-defineExpose({ applyCurve, applyAnno, refreshPanel, currentBg })
+defineExpose({ applyCurve, refreshPanel: refresh, currentBg, resetPalette, clearColor })
 </script>
 
 <template>
-  <div class="geo-pal-pop" id="geo-pal-pop" :hidden="!open" @click.stop>
-    <div class="geo-pal-head">
-      <span>本区设置</span>
-      <button class="btn ghost" data-rgpreset="def" type="button" title="清掉本区自定义，回到区域调色板提取色（按子区域派生）" @click="preset('def')">默认</button>
-      <button class="btn ghost" data-rgpreset="classic" type="button" title="旧版地图配色（青底黄管），仅作对照" @click="preset('classic')">经典</button>
+  <div class="ed-colors-body" id="ed-colors-body">
+    <div class="rp-head">
+      <span>本区配色</span>
+      <button
+        class="btn ghost"
+        id="ed-pal-reset"
+        data-rgpreset="def"
+        type="button"
+        title="清掉本区自定义，回到区域调色板提取色（按子区域派生）"
+        @click="resetPalette"
+      >还原本区配色</button>
     </div>
 
-    <!-- A-09：这一项跟「不可达房间显示」按钮配合——按钮亮着且这里勾上，
-         才把「其他房间」一起画出来。默认不勾。 -->
-    <label class="gc-check" title="只有别的角色战役才到得了的房间，勾上后跟不可达房间一起画到图上">
-      <input type="checkbox" id="geo-other" :checked="map.mapOtherRooms" @change="onOther">
-      <span>其他房间同不可达一并显示</span>
-    </label>
-
     <div class="rp-grid" id="geo-pal-grid">
-      <label v-for="it in RG_ITEMS" :key="it[0]" class="rp-item">
+      <label
+        v-for="it in RG_ITEMS"
+        :key="it[0]"
+        class="rp-item"
+        :title="(custom[it[0]] ? '已改（双击恢复自动）' : '双击恢复自动') + ' · ' + it[1]"
+        @dblclick.prevent.stop="clearColor(it[0])"
+      >
         <input type="color" :data-rgk="it[0]" :value="pal[it[0]] || '#000000'" @input="setColor(it[0], $event.target.value)" @change="saveColors">
         <span>{{ it[1] }}</span>
         <span v-if="custom[it[0]]" class="rp-off">改</span>
@@ -251,28 +227,7 @@ defineExpose({ applyCurve, applyAnno, refreshPanel, currentBg })
         <input :id="r.id" type="range" :min="r.min" :max="r.max" :step="r.step" :value="cv[r.key]" @input="onSlider(r.key, $event)" @change="onSlideEnd(r.key, $event)">
         <i class="gc-v" :id="r.id + '-v'">{{ label(r.key, cv[r.key]) }}</i>
       </label>
-      <label class="gc-row"><span>模式</span>
-        <select id="gc-mode" :value="cv.mode" @change="onMode">
-          <option value="normal">沿门法线</option><option value="center">沿房间中心</option><option value="straight">直连</option>
-        </select>
-      </label>
-      <label class="gc-row"><span>引擎</span>
-        <select id="gc-engine" :value="engine || 'legacy'" @change="onEngine">
-          <option value="legacy">legacy（贴合）</option>
-          <option value="zq">zq（门对齐+松弛）</option>
-          <option value="exp">exp（实验·局部搜索）</option>
-        </select>
-      </label>
-    </div>
-
-    <div class="geo-anno" id="geo-anno">
-      <div class="ga-head"><span>标注</span>
-        <button class="btn ghost" id="geo-anno-reset" type="button" title="回到默认开关" @click="resetAnno">默认</button>
-      </div>
-      <div class="ga-grid">
-        <label title="按子区域给房间铺不同的可通行底色"><input type="checkbox" data-ga="sub" :checked="!!ann.sub" @change="onAnno('sub', $event.target.checked)"><span>子区域色</span></label>
-        <label title="在子区域中心写上名字"><input type="checkbox" data-ga="labels" :checked="!!ann.labels" @change="onAnno('labels', $event.target.checked)"><span>子区域名</span></label>
-      </div>
+      <div class="gc-hint">模式与引擎在「设置」里（它们不常改，也不该占这块）</div>
     </div>
 
     <div class="geo-bg" id="geo-bg">

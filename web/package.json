@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "watch": "vite build --watch",
-    "test": "node --test test/parity/domain.test.mjs test/parity/mapModel.test.mjs test/parity/names.test.mjs test/parity/chain.test.mjs test/parity/markdown.test.mjs test/parity/link.test.mjs",
+    "test": "node --test test/parity/domain.test.mjs test/parity/mapModel.test.mjs test/parity/names.test.mjs test/parity/chain.test.mjs test/parity/markdown.test.mjs test/parity/link.test.mjs test/parity/item.test.mjs",
     "parity": "node test/parity/confidence.mjs",
     "fixtures": "node test/fixtures/dump-result.mjs"
   },

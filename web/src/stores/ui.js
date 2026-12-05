@@ -61,6 +61,9 @@ export const useUi = defineStore('ui', {
           '<button class="modal-close" type="button" data-cf="no">×</button></div>' +
           '<div class="modal-body"><div class="cf-text" id="cf-text"></div>' +
           '<div class="cf-actions"><button class="btn ghost" type="button" data-cf="no">取消</button>' +
+          // 第三个按钮（P3）：「不保存」。默认隐藏 —— 只有传了 `skipText` 才出现，
+          // 老调用方（check_room / check_graph 等）看到的 DOM 与以前完全一样。
+          '<button class="btn ghost" type="button" data-cf="skip" hidden></button>' +
           '<button class="btn primary" type="button" data-cf="yes"></button></div></div></div>'
         document.body.appendChild(el)
         el.addEventListener('click', (e) => {
@@ -68,6 +71,16 @@ export const useUi = defineStore('ui', {
           if (act === 'no' || e.target === el) {
             el.hidden = true
             el._ok = null
+            const no = el._cancel
+            el._cancel = null
+            if (no) no()
+          } else if (act === 'skip') {
+            el.hidden = true
+            el._ok = null
+            el._cancel = null
+            const fn = el._skip
+            el._skip = null
+            if (fn) fn()
           } else if (act === 'yes') {
             el.hidden = true
             const fn = el._ok
@@ -82,7 +95,16 @@ export const useUi = defineStore('ui', {
       if (c) c.textContent = o.text || ''
       const yes = el.querySelector('[data-cf="yes"]')
       if (yes) yes.textContent = o.okText || '确定'
+      const no = el.querySelector('[data-cf="no"]')
+      if (no) no.textContent = o.cancelText || '取消'
+      const skip = el.querySelector('[data-cf="skip"]')
+      if (skip) {
+        skip.hidden = !o.skipText
+        skip.textContent = o.skipText || ''
+      }
       el._ok = o.onOk || null
+      el._skip = o.onSkip || null
+      el._cancel = o.onCancel || null
       el.hidden = false
       return el
     },

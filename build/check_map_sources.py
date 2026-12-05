@@ -205,8 +205,9 @@ def ui_part() -> None:
                 "return {found:true, n:chips.length,"
                 " on:chips.filter(function(c){return c.classList.contains('on');}).length,"
                 " names:chips.map(function(c){return c.getAttribute('data-msrc');}),"
-                " top: bar.parentNode === document.querySelector('.map-main') &&"
-                "      bar === document.querySelector('.map-main').firstElementChild};})())"
+                " top: (function(){var side=document.getElementById('map-side');"
+                "   return !!side && side.contains(bar) &&"
+                "     bar.closest('.side-src') === side.firstElementChild;})()};})())"
             )) or {}
 
             out["css"] = loads(js(
@@ -297,7 +298,7 @@ def ui_part() -> None:
         print(f"  · JS 报错 {len(out['errors'])} 条：{out['errors'][:2]}")
     check(not out.get("fatal"), "开图没炸", str(out.get("fatal")))
     check(bar.get("found"), "地图页有 #map-src-bar")
-    check(bar.get("top"), "来源条在 .map-main 的第一个位置（最顶端）")
+    check(bar.get("top"), "来源条在右栏（#map-side）最顶上（B4：随工具栏搬进右栏）")
     check((bar.get("n") or 0) >= 2, f"来源条有 {bar.get('n')} 个 chip")
     check((bar.get("on") or 0) >= 1, f"其中 {bar.get('on')} 个是点亮态")
 

@@ -343,8 +343,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div id="room-modal" ref="modalRef" class="modal room-modal" :hidden="!room.isOpen"
-    @click.self="room.close()">
+  <div id="room-modal" ref="modalRef" class="modal room-modal" :class="{ full: room.isFull }"
+    :hidden="!room.isOpen" @click.self="room.close()">
     <div class="modal-card room-card" :class="{ full: room.isFull }">
       <div class="modal-head room-head">
         <div class="room-title">

@@ -10,6 +10,19 @@
  * 22 个回归脚本直接 querySelector 这些类（.rm / .mu-chip / .ov-cell / .slice …）。
  */
 
+  /* 内置字体（P3 的文本框 / 地名可选）：Rodondo，Olly Wood 制作，12 KB OTF。
+     为什么放进样式表而不是 `<link>`：SVG 里的 `<text font-family="Rodondo">` 需要
+     文档里**已经注册**这个 family 才会用上；`@font-face` 就是注册。
+     导出 PNG 走的是另一条路 —— 后端会把同一份字体以 base64 内嵌进 SVG（见
+     `core/regmap/items.py:font_css`），否则 canvas 光栅化时拿不到字体、字会变成默认体。
+     Vite 会把这个相对路径解析成构建产物里的 `assets/Rodondo-1.otf`。 */
+  @font-face{
+    font-family:'Rodondo';
+    src:url('../assets/fonts/Rodondo-1.otf') format('opentype');
+    font-weight:400;
+    font-style:normal;
+    font-display:swap;
+  }
   :root{
     color-scheme:dark;
     --bg:#0b0d11;
@@ -110,7 +123,9 @@
     min-height:100vh;
     -webkit-font-smoothing:antialiased;
   }
-  .app{max-width:1720px;margin:0 auto;padding:22px 16px 72px}
+  /* B4 贴满：不再把整页夹在 1720px 的"信纸"里，左右也不留 16px —— 全屏页与总览页
+     共用同一个外壳，宽屏下那两条白边曾经有 420px。上下留白保留（内容需要呼吸）。 */
+  .app{margin:0;padding:22px 0 72px}
   [hidden]{display:none!important}
 
   /* ---------- header ---------- */
@@ -467,6 +482,12 @@
 
   .modal{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;
     background:var(--overlay);backdrop-filter:blur(6px);padding:24px}
+  /* B4 贴满：**判据只有 `.modal-card.full`**（承载它的 `.modal` 由组件同步加 `.full`）。
+     非全屏的小弹窗（确认框 / 窄版房间卡 / 另存为）保持圆角与内边距 —— 它们本来就是
+     "浮起来的一张卡"，贴边反而失去层次。 */
+  .modal.full{padding:0;backdrop-filter:none}
+  .modal.full .modal-card.full{width:100%;height:100%;max-height:100%;
+    border-radius:0;border:none}
   .modal[hidden]{display:none}
   .modal-card{width:min(1080px,96vw);max-height:88vh;display:flex;flex-direction:column;
     background:var(--modal-grad);
@@ -476,13 +497,13 @@
   .modal-card.full{width:min(1780px,98vw);height:96vh;max-height:96vh;border-radius:14px}
   /* 关键：body 必须自己撑满卡片，否则里面的 flex:1 画布量出来只有 150px（canvas 默认高度） */
   .modal-card.full .modal-body{display:flex;flex-direction:column;overflow:hidden;
-    padding:12px 16px 14px;flex:1 1 auto;min-height:0}
+    padding:0;flex:1 1 auto;min-height:0}
   /* 关系图的 Vue 壳多了一层 .gx-wrap（旧界面是把 .gx-stage 直接塞进 #modal-body 的）。
      不加这条，.gx-stage 的 flex:1 就没有"有高度的 flex 父级"，高度塌成 0 ——
      表现为画布 1px 高、fit 算出 k=0、导出图 4×4。 */
   .modal-card.full .gx-wrap{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
   .modal-card.full .gx-stage{flex:1 1 auto;height:auto;min-height:0}
-  .modal-card.full .geo-stage{flex:1 1 auto;height:auto;min-height:0}
+  .modal-card.full .geo-stage{flex:1 1 auto;height:auto;min-height:0;border:none;border-radius:0}
   /* 全屏时收紧头部内边距。但房间卡（.room-head）右侧要留 58px 给绝对定位的关闭键——
      这条规则的特异性 (0,3,0) 会盖掉 .room-head 的 padding-right:58px (0,1,0)，
      结果全屏后 × 正好落在按钮组尾部按钮的矩形里，被压得看不见。所以排除它。 */
@@ -585,13 +606,13 @@
      右栏整块隐藏，观感与改动前完全一致。 */
   .room-card.full{width:min(1780px,98vw);height:96vh;max-height:96vh}
   .rm-body{display:flex;flex-direction:column;min-height:0}
-  .room-card.full .rm-body{flex-direction:row;align-items:stretch;gap:12px;
+  .room-card.full .rm-body{flex-direction:row;align-items:stretch;gap:0;
     overflow:hidden;flex:1 1 auto}
   .rm-main{display:flex;flex-direction:column;min-width:0;min-height:0;flex:1 1 auto}
   .room-card.full .rm-stage{height:auto;flex:1 1 auto;min-height:0}
   .rm-side{display:none}
   .room-card.full .rm-side{display:flex;flex:0 0 258px;flex-direction:column;gap:10px;
-    min-height:0;overflow-y:auto;padding-right:2px}
+    min-height:0;overflow-y:auto;padding:10px 10px 10px 12px;border-left:1px solid var(--line)}
   .rm-side-h{font-size:11.5px;color:var(--muted);letter-spacing:.02em;display:flex;
     align-items:center;gap:6px;margin-bottom:7px}
   .rm-side-n{color:var(--dim);font-variant-numeric:tabular-nums}
@@ -856,12 +877,31 @@
   /* ---------------- 区域地图（几何图 + 房间清单） ----------------
      V1.20 起方块图下线，这里只剩外壳：工具条 / 舞台 / 右侧清单。
      舞台与图本身交给下面的 `.geo-stage` 一套。 */
-  .map-wrap{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0}
-  .map-main{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-width:0;min-height:0}
+  .map-wrap{display:flex;flex-direction:column;gap:0;flex:1 1 auto;min-height:0}
+  .map-main{display:flex;flex-direction:column;gap:0;flex:1 1 auto;min-width:0;min-height:0}
   .map-side{display:flex;flex-direction:column;gap:8px}
   .modal-card.full .map-wrap{flex-direction:row}
-  .modal-card.full .map-side{width:322px;flex:none;overflow:auto;border:1px solid var(--line);
-    border-radius:12px;padding:10px 12px;background:var(--surface);gap:6px}
+  /* 右栏宽度由 `useSideWidth()` 的内联样式给（默认 clamp(280,24%,380)，拖过就是 px），
+     这里不再写死 322px。贴满之后它只保留一条 border-left 当分隔，不要圆角。 */
+  .modal-card.full .map-side{flex:none;overflow:auto;border:none;
+    border-radius:0;padding:8px 10px;background:var(--surface);gap:6px}
+  /* 右栏分隔条（B4）：4px，拖动中高亮；贴满后它就是那条 border-left，不再额外加线 */
+  /* 分隔条：**常驻一条线 + 中间一个把手**。
+     原来 4px 全透明、只在 hover 时亮 —— 结果没人知道它能拖（"左右栏没法调大小"）。
+     现在 6px：`::before` 是那条分隔线（右栏自己的 border-left 已去掉，免得两条线），
+     `::after` 是中间的短竖条，光标落上去就能看出这里能拉。 */
+  .side-split{flex:none;width:6px;cursor:col-resize;background:var(--surface);
+    touch-action:none;position:relative;z-index:5}
+  .side-split::before{content:'';position:absolute;inset:0 2px;background:var(--line);
+    transition:background .12s}
+  .side-split::after{content:'';position:absolute;left:50%;top:50%;width:2px;height:28px;
+    margin:-14px 0 0 -1px;border-radius:1px;background:var(--dim);opacity:.5;
+    transition:background .12s,opacity .12s}
+  .side-split:hover::before,.side-split.on::before,.side-split:focus-visible::before{
+    background:var(--accent)}
+  .side-split:hover::after,.side-split.on::after,.side-split:focus-visible::after{
+    background:var(--accent);opacity:1}
+  .side-split:focus-visible{outline:none}
   /* 侧栏里的清单要自己占满剩余高度，别卡在 108px */
   /* 清单外面套了一层 #map-list（内容要等几何图算完才能填），它必须把 flex 链传下去，
      否则 `.map-unvisited` 的 flex:1 失效、整个侧栏变成一条长滚动条，底部说明被推走 */
@@ -871,8 +911,28 @@
   .map-side .mu-body{max-height:none;flex:1 1 auto;overflow:auto;align-content:flex-start}
   .map-side .map-legend{flex-wrap:wrap;gap:5px 10px;font-size:11px;margin:0}
   .map-side .mu-hint{line-height:1.5}
-  .map-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 10px}
+  .map-tools{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0}
   .map-tools .mlabel{font-size:11.5px;color:var(--dim);margin-right:2px}
+  /* B4：工具栏进了 280–380px 的右栏 —— 按钮收窄，`#geo-meta` 降级成一行次要文字
+     （它是回归脚本的传感器，不能删，但也不该在右栏里抢位置）。 */
+  .map-side .map-tools .btn{font-size:11px;padding:4px 9px}
+  .map-side .map-tools .map-hint{flex:1 1 100%;font-size:11px;line-height:1.45;
+    color:var(--dim);font-variant-numeric:tabular-nums}
+  /* 右栏里的来源条：不再是浮在画布上的卡片 */
+  .map-side .map-src-bar{margin:4px 0 2px;padding:0;border:none;border-radius:0;
+    background:transparent;gap:5px}
+  .map-side .map-src-bar .src-chip{padding:2px 7px;font-size:10.5px}
+  .map-side .map-src-bar .ms-note{flex:1 1 100%;margin-left:0;font-size:10.5px}
+  /* 来源分区标题行（可折叠） */
+  .side-src{display:flex;flex-direction:column;gap:2px}
+  .side-fold{display:flex;align-items:center;gap:6px;width:100%;padding:4px 2px;border:none;
+    background:transparent;color:var(--muted);font:inherit;font-size:11.5px;text-align:left;
+    cursor:pointer}
+  .side-fold:hover{color:var(--text)}
+  .side-caret{flex:none;font-style:normal;font-size:10px;color:var(--dim);transition:transform .12s}
+  .side-fold[aria-expanded="true"] .side-caret{transform:rotate(90deg)}
+  .side-note{margin-left:auto;flex:none;font-style:normal;font-size:10.5px;color:var(--dim);
+    font-variant-numeric:tabular-nums}
   /* №7 来源开关条：地图页最顶端。亮 = 参与计算，暗 = 熄灭（与「区域数据」同一套口径）。
      点一下就地重算这一区，不必再开「区域数据」弹窗。 */
   .map-src-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;
@@ -978,7 +1038,9 @@
   .geo-note-box>summary:hover{color:var(--text)}
   .geo-note-box .geo-note{margin-top:6px}
   /* 本区配色：舞台左上角浮层，由工具栏「配色」按钮开合（不开窗，改色时还能看见地图） */
-  .geo-pal-pop{position:absolute;left:10px;top:10px;z-index:8;width:216px;
+  /* B4：按钮搬进右栏之后，浮层从画布**右上**开（右栏在右侧，靠左开会离按钮一屏远）。
+     它仍然挂在 `.geo-stage` 里 —— 挂在右栏里会被 `overflow:auto` 裁掉。 */
+  .geo-pal-pop{position:absolute;right:10px;left:auto;top:10px;z-index:8;width:216px;
     max-height:calc(100% - 20px);overflow:auto;padding:9px 10px;border-radius:10px;
     border:1px solid var(--line);background:var(--panel);
     box-shadow:0 14px 34px rgba(0,0,0,.55)}
@@ -1161,10 +1223,13 @@
   .map-edit-btn{border-style:dashed}
   .map-edit-btn:hover{border-style:solid;color:var(--text)}
 
+  /* 编辑器本身就是全屏页：贴满，不留外边距与圆角 */
   .ed-wrap{position:absolute;inset:0;z-index:30;display:flex;flex-direction:column;gap:8px;
-    padding:10px 12px 12px;background:var(--bg);border-radius:12px}
-  .ed-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    padding:0;background:var(--bg);border-radius:0}
+  .ed-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px 0}
   .ed-top .btn{font-size:11.5px;padding:4px 10px}
+  /* 编辑器顶栏下面那一条来源：全屏贴满后左右各留 10px，不然 chips 顶着窗口边 */
+  .ed-wrap .map-src-bar{margin:0 10px;padding:4px 8px;border-radius:8px}
   .ed-tag{font-size:10.5px;letter-spacing:.08em;padding:3px 8px;border-radius:6px;
     color:#0b0d11;background:var(--accent);font-weight:700}
   .ed-code{font-size:14px;font-weight:700;letter-spacing:.03em}
@@ -1178,8 +1243,11 @@
   .ed-gridshow input{width:13px;height:13px;accent-color:var(--accent);cursor:pointer}
   .ed-stat{font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums}
   .ed-stat .warn{color:#d9863a;font-style:normal}
+  /* 「未保存」：编辑期间只写草稿，退出时才问要不要落正式文件 */
+  .ed-stat.ed-draft{color:#d9a13a;border:1px solid rgba(217,161,58,.45);
+    border-radius:999px;padding:0 7px;line-height:17px}
 
-  .ed-body{display:flex;gap:10px;flex:1 1 auto;min-height:0}
+  .ed-body{display:flex;gap:0;flex:1 1 auto;min-height:0;padding:0 0 0 4px}
   /* ---- 功能区（B2）：左缘 34px 竖排工具条 ---- */
   .ed-tools{flex:none;width:34px;display:flex;flex-direction:column;gap:4px;padding:2px 0;
     align-items:center}
@@ -1194,6 +1262,17 @@
   .ed-tool-key{position:absolute;right:2px;bottom:0;font-style:normal;font-size:8.5px;
     line-height:1;opacity:.6}
   /* 框选框：填充极淡、虚线边；画在 SVG 用户坐标系里，缩放自动跟着走 */
+  /* P3：画布上的文本框 / 地名。
+     ⚠ 特异性要比 SVG 内部 `<style>` 的 `.regmap-svg .it-hit` 高，否则
+     `pointer-events:none` 会赢（同分时后出现者胜，SVG 的样式表在文档里更靠后）。 */
+  .ed-stage .ed-svg .it-hit{pointer-events:all;cursor:move}
+  .ed-stage .ed-svg .it.is-sel .it-hit{stroke:var(--accent);stroke-width:1.2px;
+    stroke-dasharray:4 3;fill:color-mix(in srgb,var(--accent) 12%,transparent)}
+  .ed-stage .ed-svg .it:hover .it-hit{stroke:color-mix(in srgb,var(--accent) 70%,transparent);
+    stroke-width:1px}
+  .ed-stage .ed-svg .it.is-warn .it-lb{fill:#e5b04a}
+  /* 锚房间被勾掉时文字跟着淡（不消失：编辑器里还得能点回来） */
+  .ed-stage .ed-svg .it.is-muted .it-lb{fill-opacity:.34}
   .ed-marquee{fill:#9fe8ef;fill-opacity:.07;stroke:#9fe8ef;stroke-opacity:.85;
     stroke-width:1;stroke-dasharray:4 3;pointer-events:none}
   /* 框选后保留的"可拖动区域"：比框选时的虚线更淡，提示"这里面按左键=拖动" */
@@ -1211,8 +1290,8 @@
   .ed-batch-n{color:var(--accent);font-weight:600}
   .ed-vline{width:1px;height:14px;background:var(--line);display:inline-block}
   .ed-selcount{color:var(--accent)}
-  .ed-stage{position:relative;flex:1 1 auto;min-width:0;border:1px solid var(--line);
-    border-radius:12px;overflow:hidden;background:#05070a;user-select:none;touch-action:none;
+  .ed-stage{position:relative;flex:1 1 auto;min-width:0;border:none;
+    border-radius:0;overflow:hidden;background:#05070a;user-select:none;touch-action:none;
     cursor:default}
   .ed-stage svg.ed-svg{position:absolute;inset:0;display:block;width:100%;height:100%}
   .ed-stage.panning{cursor:grabbing}
@@ -1252,12 +1331,78 @@
   .ed-zoom span{min-width:42px;text-align:center;font-size:11px;color:var(--dim);
     font-variant-numeric:tabular-nums}
 
+  /* 宽度由内联样式给（默认 clamp(280,24%,380)，拖过就是 px）；只留一条左分隔线 */
   .ed-side{width:288px;flex:none;display:flex;flex-direction:column;gap:6px;min-height:0;
-    border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:var(--surface)}
+    border:none;border-radius:0;padding:8px 10px;background:var(--surface)}
   .ed-side-head{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--muted)}
   .ed-side-head input{flex:1 1 auto;min-width:0;font:inherit;font-size:11px;padding:3px 7px;
     border-radius:7px;border:1px solid var(--line);background:var(--panel2);color:var(--text)}
   .ed-tipbar{font-size:11px;line-height:1.5;color:var(--dim)}
+  /* B3：「颜色和连线」抽屉。收起时占一行；展开后最多吃掉右栏一半高度，
+     内部自己滚 —— 房间清单必须还能看见（摆位时要对照清单点房间）。 */
+  .ed-colors{flex:none;border:1px solid var(--line);border-radius:8px;
+    background:var(--panel2);overflow:hidden}
+  .ed-colors-head{display:flex;align-items:center;gap:6px;width:100%;padding:5px 7px;
+    border:none;background:transparent;color:var(--muted);font:inherit;font-size:11.5px;
+    text-align:left;cursor:pointer}
+  .ed-colors-head:hover{color:var(--text);background:color-mix(in srgb,var(--text) 6%,transparent)}
+  .ed-caret{flex:none;font-style:normal;font-size:10px;color:var(--dim);transition:transform .12s}
+  .ed-colors.open .ed-caret{transform:rotate(90deg)}
+  .ed-colors-hint{margin-left:auto;flex:none;font-style:normal;font-size:10.5px;color:var(--dim)}
+  .ed-colors-body{max-height:min(52vh,430px);overflow:auto;padding:2px 8px 8px;
+    border-top:1px solid var(--line)}
+  /* 右栏只有 288px：色块与字号按 .geo-pal-pop 的紧凑档来，16 项才能两列装下 */
+  .ed-colors-body .rp-grid{grid-template-columns:1fr 1fr;gap:4px 8px}
+  .ed-colors-body .rp-item{font-size:11px;gap:5px}
+  .ed-colors-body .rp-item span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ed-colors-body .rp-item input[type=color]{width:26px;height:19px;flex:none}
+  .rp-head{display:flex;align-items:center;gap:8px;margin:6px 0 5px;font-size:11.5px;
+    color:var(--muted)}
+  .rp-head .btn{font-size:10.5px;padding:2px 7px;margin-left:auto}
+  .gc-hint{margin-top:4px;font-size:10.5px;line-height:1.45;color:var(--dim)}
+  /* P3：「文本与地名」。与「颜色和连线」同款抽屉（复用 .ed-colors-head），
+     但列表是"一行一条"，展开高度按条数自适应，封顶 36vh。 */
+  .ed-items{flex:none;border:1px solid var(--line);border-radius:8px;
+    background:var(--panel2);overflow:hidden}
+  .ed-items.open .ed-caret{transform:rotate(90deg)}
+  .ed-items-body{max-height:min(36vh,340px);overflow:auto;padding:4px 8px 8px;
+    border-top:1px solid var(--line)}
+  .ed-items-bar{display:flex;gap:6px;padding:4px 0 6px}
+  .ed-items-bar button{flex:1 1 auto;font:inherit;font-size:11px;padding:3px 6px;
+    border-radius:7px;border:1px solid var(--line);background:var(--panel);
+    color:var(--muted);cursor:pointer}
+  .ed-items-bar button:hover{color:var(--text)}
+  .ed-items-list{display:flex;flex-direction:column;gap:1px;max-height:132px;overflow:auto}
+  .ed-item-row{display:flex;align-items:center;gap:6px;padding:3px 6px;border-radius:6px;
+    font-size:11.5px;color:var(--muted);cursor:pointer}
+  .ed-item-row:hover{background:color-mix(in srgb,var(--text) 6%,transparent)}
+  .ed-item-row.on{background:color-mix(in srgb,var(--accent) 22%,transparent);color:var(--text)}
+  .ed-item-row .ed-item-kind{flex:none;font-style:normal;width:16px;height:16px;line-height:16px;
+    text-align:center;border-radius:4px;font-size:10px;background:var(--panel);
+    border:1px solid var(--line);color:var(--dim)}
+  .ed-item-row .ed-item-kind.subLabel{color:var(--rg-anno,var(--text));border-color:currentColor}
+  .ed-item-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;
+    white-space:nowrap}
+  .ed-item-anchor{flex:none;font-style:normal;font-size:10px;color:var(--dim)}
+  .ed-item-warn{flex:none;font-style:normal;width:14px;height:14px;line-height:14px;
+    text-align:center;border-radius:50%;font-size:10px;background:#b8862b;color:#1b1205}
+  /* 属性表单：两列（类型/字号 一行，文字/锚房间 整行） */
+  .ed-item-form{display:flex;flex-wrap:wrap;gap:5px 8px;padding-top:6px;
+    border-top:1px solid var(--line);margin-top:6px}
+  .ed-fi{display:flex;align-items:center;gap:5px;flex:0 0 calc(50% - 4px);min-width:0;
+    font-size:10.5px;color:var(--dim)}
+  .ed-fi-wide{flex:1 1 100%}
+  .ed-fi>span{flex:none}
+  .ed-fi select,.ed-fi input,.ed-fi textarea{flex:1 1 auto;min-width:0;font:inherit;
+    font-size:11px;padding:2px 5px;border-radius:6px;border:1px solid var(--line);
+    background:var(--panel);color:var(--text)}
+  .ed-fi textarea{resize:vertical;line-height:1.45;font-family:inherit}
+  .ed-item-acts{display:flex;gap:6px;flex:1 1 100%}
+  .ed-item-acts button{flex:1 1 auto;font:inherit;font-size:11px;padding:3px 6px;
+    border-radius:7px;border:1px solid var(--line);background:var(--panel);
+    color:var(--muted);cursor:pointer}
+  .ed-item-acts button:disabled{opacity:.42;cursor:default}
+  .ed-item-note{flex:1 1 100%;font-size:10.5px;line-height:1.45;color:#c9a227}
   .ed-list{flex:1 1 auto;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:1px}
   .ed-row{display:flex;align-items:center;gap:6px;padding:3px 6px;border-radius:7px;
     font-size:11.5px;color:var(--muted);cursor:pointer;transition:background .1s}

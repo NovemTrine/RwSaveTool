@@ -621,7 +621,11 @@ def build(rooms, opts=None):
     # 跨分量之间只解决真重叠（extra=0），不能用 repel 余量——那会把同一簇里
     # 已经贴好的相邻房间又推开一圈，缝隙会从 1.2 变成 3 以上。
     if len(comps) > 1 and all_names:
-        _relax(all_names, rect, [], adjacent, o, root, extra=0.0, rounds=90, pinned=pin_set)
+        # 这里**不能**传 `pinned`：`build()` 根本不接收钉住名单（人工位置是
+        # 布局算完之后由 `editmap.settle()` 再钉一次的），写在这里的多半是实验残留 ——
+        # 它引用了一个不存在的名字，任何"多连通分量 + legacy 引擎"的区域都会
+        # 直接 layout_failed（SL legacy 就是这么炸的，2026-12-05 修）。
+        _relax(all_names, rect, [], adjacent, o, root, extra=0.0, rounds=90)
 
     # ---- 情形②：门对不齐的先挪房间（挪不动才留给绕行）----
     # 放在力学收敛之后、停车场之前：此时相对方位已经定型，只需要把最后几格补齐。

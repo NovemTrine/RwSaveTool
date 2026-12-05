@@ -253,12 +253,21 @@ function onResize() {
   if (baseW && Math.abs(vb.w - baseW) < 0.5) fit() /* 只在"没放大"时重排 */
 }
 
+/* 画布**自身**尺寸变化也要重算：拖右栏分隔条不会触发 window.resize，
+   不补这一条的话拖宽右栏之后 viewBox 还是按旧尺寸算的 —— 表现为右侧露黑边。 */
+let ro = null
+
 onMounted(() => {
   window.addEventListener('resize', onResize)
+  if (stage.value && typeof ResizeObserver === 'function') {
+    ro = new ResizeObserver(() => onResize())
+    ro.observe(stage.value)
+  }
   if (props.svg) nextTick(() => adoptSvg(props.keepView))
 })
 
 onBeforeUnmount(() => {
+  if (ro) { ro.disconnect(); ro = null }
   window.removeEventListener('resize', onResize)
   window.removeEventListener('mousemove', onMove)
   window.removeEventListener('mouseup', onUp)
