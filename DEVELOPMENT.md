@@ -89,7 +89,7 @@ main.py
               │               静态根 = ui/dist（Vite 产物：index.html + assets/）
               │               源码   = web/src（Vue 3 + Pinia + Vite）
               │
-              └─ window.pywebview.api  ←→  core/bridge.py 的 Api 实例（49 个 RPC）
+              └─ window.pywebview.api  ←→  core/bridge.py 的 Api 实例（58 个 RPC）
                                               │
                                               ├─ paths / save_io / sources / translations
                                               ├─ mod_importer → region_store → region_data/*.json
@@ -107,8 +107,8 @@ main.py
    不用 pywebview 自带的 `http_server=True` 是因为它固定 42001 端口、还会把 RPC 暴露成 HTTP。
    RPC 仍然只走 `window.pywebview.api`，没有 CORS、没有端口冲突（`bind(port=0)`）。
 3. **一次调用只传一个参数**：`bridgeCall(name, arg)`。要传多个值就包成对象 ——
-   这是现有 49 个 RPC 的统一形状，别开特例。
-4. **`__rwTest` 是契约**：57 个钩子挂在 `window.__rwTest`，`baseline.py` 会逐个核对
+   这是现有 58 个 RPC 的统一形状，别开特例。
+4. **`__rwTest` 是契约**：98 个钩子挂在 `window.__rwTest`，`baseline.py` 会逐个核对
    `typeof` 与 `fn.length`（**禁用 rest 参数**，形参个数就是契约）。新增/改签名要同步 `BASELINE.md`。
 
 ### 2.2 `core/` 模块职责
@@ -125,9 +125,9 @@ main.py
 | `room_render.py` | 实机渲染内核（PNG 编解码 + 着色 + 水面 + 空洞，零第三方依赖） | 2,100+ |
 | `room_cache.py` | 实机图磁盘缓存（`CACHE_VER = 4`） | 小 |
 | `regmap/*.py` | 区域地图布局引擎（14 个模块，`legacy` 与 `zq` 两套引擎） | 大 |
-| `bridge.py` | 暴露给前端的 API（49 个 RPC，约 1,500 行） | 大 |
+| `bridge.py` | 暴露给前端的 API（58 个 RPC，约 1,800 行） | 大 |
 
-### 2.3 RPC 清单（49 个）
+### 2.3 RPC 清单（58 个）
 
 交接时最容易卡住的就是「想加功能，不知道有没有现成接口」。按用途分组：
 
@@ -142,11 +142,12 @@ main.py
 | 房间渲染 | 6 | `room_geometry` `room_render` `room_render_info` `room_prefetch` `room_cache_info` `room_cache_clear` |
 | 目录与外链 | 6 | `open_data_dir` `mod_dirs` `mod_dir_info` `open_mod_dir` `open_url` `open_export_path` |
 | 导出 | 2 | `export_save` `pick_text_file` |
+| 区域地图编辑层 | 9 | `editmap_get` `editmap_reach` `editmap_put` `editmap_commit_draft` `editmap_drop_draft` `editmap_drop` `editmap_export` `editmap_import_pick` `editmap_import_apply` |
 
 核对是否漏改：
 
 ```bash
-grep -c "^    def [a-z]" core/bridge.py     # 应等于上表合计 49
+grep -c "^    def [a-z]" core/bridge.py     # 应等于上表合计 58
 ```
 
 **只解析、不打开** 是一组刻意的拆分：`mod_dirs` / `mod_dir_info` 只返回路径，`open_mod_dir` 才调

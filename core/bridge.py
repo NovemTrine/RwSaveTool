@@ -1029,14 +1029,46 @@ class Api:
             logger.warning("editmap_get failed: %s", exc)
             return {"ok": False, "error": "editmap_failed", "detail": str(exc)}
 
+    def editmap_reach(self, code: str, slugcat: str = "") -> dict:
+        """人工重标可达的房间（P5）：`{ok, reach: [房号], affectsDenom: false}`。
+
+        **为什么单独一个调用**：`reach` 影响的是**前端**的隐藏集（`mapModel.isHiddenNow`），
+        而地图页在"取图之前"就要知道这份名单才能算 `hide` —— 等 `regmap_svg` 回包
+        已经晚了（那时的 `hide` 已经发出去）。所以这里做得极窄：只回答一份房号表。
+
+        `affectsDenom` 是**后门**（`config.ui.reachAffectsDenom`，默认关）：真要改成
+        "人工可达也进分母"时，前端把同一份集合交给 `regionRoomSets` 即可，数据格式
+        不用再改。这里只是把开关状态带回去，后端本身不参与分母计算。
+        """
+        from . import editmap as _editmap
+
+        try:
+            ed = _editmap.load(code, slugcat or "") or {}
+            flag = False
+            try:
+                from . import paths
+
+                flag = bool((((paths.load_config() or {}).get("ui") or {})
+                             .get("reachAffectsDenom")))
+            except Exception:              # noqa: BLE001 - 配置坏了按默认关
+                flag = False
+            return {"ok": True, "reach": ed.get("reach") or [], "affectsDenom": flag,
+                    "digest": _editmap.digest(code), "disabled": _editmap.disabled()}
+        except Exception as exc:                   # noqa: BLE001 - 桥接层不抛
+            logger.warning("editmap_reach failed: %s", exc)
+            return {"ok": False, "error": "editmap_failed", "detail": str(exc),
+                    "reach": []}
+
     def editmap_put(self, code: str, slugcat: str, payload: dict,
                     draft: bool = False) -> dict:
-        """编辑器写（P2 / P3）：只写**用户层**，只带改动过的房间 / 条目。
+        """编辑器写（P2 / P3 / P5）：只写**用户层**，只带改动过的房间 / 条目 / 可达标记。
 
         `draft=True`（编辑器默认走这条）写的是**草稿**（`<CODE>.draft.json`），
         正式文件一个字节都不动 —— 退出时由用户决定"保存 / 不保存"。
         两种模式都只写本机这一层，都不碰随包层（`data/editmaps/` 是随仓库分发的
         资产，要改它得走 PR）。缓存不用手动清：指纹会随 mtime 变，key 自然不同。
+
+        `payload.reach`（P5）：`{房号: true|false}` 增量，**只影响显示**（不进 `denom`）。
         """
         from . import editmap as _editmap
 
@@ -1075,6 +1107,138 @@ class Api:
         except Exception as exc:                   # noqa: BLE001
             logger.warning("editmap_drop failed: %s", exc)
             return {"ok": False, "error": "editmap_drop_failed", "detail": str(exc)}
+
+    def editmap_export(self, code: str, slugcat: str = "", kind: str = "json",
+                       target: str | None = None) -> dict:
+        """导出本机的人工编辑（P6）：`kind="json"` 单区 / `"zip"` 整包。
+
+        导的是**用户层 + 草稿**（"编辑器里看到什么就导出什么"），**不含随包层** ——
+        导一份合并层出去，接收方导入时会把你随包层的条目全复制成"本机改动"，
+        之后随包层更新再也透不过来（增量层的老问题）。
+
+        文件是纯数据：不带本机路径、不带时间戳（同一内容反复导出字节相同，PR 里好 diff）。
+        `target` 给了就不弹对话框（回归脚本用；页面不传）。
+        """
+        from . import editmap as _editmap
+
+        kind = "zip" if str(kind or "").strip().lower() == "zip" else "json"
+        ext = ".zip" if kind == "zip" else ".json"
+        code = str(code or "").strip().upper()
+        try:
+            if target:
+                picked = [str(target)]
+            else:
+                if not self._window or webview is None:
+                    return {"ok": False, "error": "文件对话框不可用，无法选择保存位置"}
+                dialog = getattr(webview, "FileDialog", None)
+                dlg_id = getattr(dialog, "SAVE", None) if dialog is not None else None
+                if dlg_id is None:  # 老版本 pywebview
+                    dlg_id = getattr(webview, "SAVE_DIALOG", 30)
+                if kind == "zip":
+                    base = "editmaps-%s.zip" % time.strftime("%Y%m%d")
+                    types = ("编辑包 (*.zip)",)
+                else:
+                    base = "%s.editmap.json" % (code or "editmap")
+                    types = ("区域编辑文件 (*.json)",)
+                try:
+                    picked = self._window.create_file_dialog(
+                        dlg_id, directory=self._export_start_dir(),
+                        save_filename=base, file_types=types,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    return {"ok": False, "error": str(exc)}
+                if not picked:
+                    return {"ok": False, "canceled": True}
+            got = picked[0] if isinstance(picked, (list, tuple)) else str(picked)
+            got = str(got or "").strip()
+            if not got:
+                return {"ok": False, "canceled": True}
+            if not os.path.splitext(got)[1]:
+                got += ext
+            if kind == "zip":
+                res = _editmap.export_zip(target=got)
+            else:
+                res = _editmap.export_area(code, slugcat or "", target=got)
+            if res.get("ok") and not target:
+                self._remember_export_dir(os.path.dirname(got))
+            return res
+        except Exception as exc:  # noqa: BLE001 - 桥接层不抛
+            logger.warning("editmap_export failed: %s", exc)
+            return {"ok": False, "error": "export_failed", "detail": str(exc)}
+
+    def editmap_import_pick(self, path: str = "", slugcat: str = "") -> dict:
+        """挑一个编辑文件（单区 `.json` / 整包 `.zip`）→ 校验 + **冲突预览**，不写盘。
+
+        返回 `{ok, path, name, kind, regions: [...], errors: []}`，每个 region 是
+        `preview()` 的那份分类结果（新增 / 覆盖 / 相同 / 孤儿 / 无法识别 + 指纹漂移）。
+
+        预览必须在后端算：分类要跟**当前**区域数据比对，前端没有这份真值。
+        `path` 给了就不弹对话框（回归脚本用；页面不传）。
+        """
+        from . import editmap as _editmap
+
+        try:
+            got = str(path or "").strip()
+            if not got:
+                if not self._window or webview is None:
+                    return {"ok": False, "error": "文件对话框不可用"}
+                picked = self._window.create_file_dialog(
+                    webview.OPEN_DIALOG, allow_multiple=False,
+                    file_types=("区域编辑文件 (*.json;*.zip)", "所有文件 (*.*)"),
+                )
+                if not picked:
+                    return {"ok": False, "canceled": True}
+                got = picked[0] if isinstance(picked, (list, tuple)) else str(picked)
+                got = str(got or "").strip()
+                if not got:
+                    return {"ok": False, "canceled": True}
+            read = _editmap.read_import(got)
+            if not read.get("ok"):
+                return read
+            regions = []
+            for one in read.get("regions") or []:
+                pv = _editmap.preview(one["code"], one["payload"], slugcat or "")
+                item = {"code": one["code"], "ok": bool(pv.get("ok"))}
+                if pv.get("ok"):
+                    item.update(pv)
+                else:
+                    item["error"] = pv.get("error") or "preview_failed"
+                regions.append(item)
+            read["regions"] = regions
+            return read
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("editmap_import_pick failed: %s", exc)
+            return {"ok": False, "error": "import_failed", "detail": str(exc)}
+
+    def editmap_import_apply(self, code: str, slugcat: str = "", path: str = "",
+                             opts: dict | None = None) -> dict:
+        """把（预览过的那一份）编辑落到**本机用户层**。绝不覆盖随包层。
+
+        每次都从 `path` 重新读一遍文件，不用前端传回来的内容 —— 预览到应用之间
+        文件可能被改过，以磁盘上那份为准；也省得把整份 JSON 在 JS 里转一圈。
+
+        `opts.skipOrphans`（默认 true）/ `opts.skipSame`（默认 true），见
+        `editmap.apply_import`。有草稿的区会被拒绝（`draft_pending`）。
+        """
+        from . import editmap as _editmap
+
+        try:
+            code = str(code or "").strip().upper()
+            read = _editmap.read_import(path)
+            if not read.get("ok"):
+                return read
+            hit = None
+            for one in read.get("regions") or []:
+                if one.get("code") == code:
+                    hit = one
+                    break
+            if hit is None:
+                return {"ok": False, "error": "code_not_in_file",
+                        "detail": "这份文件里没有 %s" % (code or "(空)")}
+            return _editmap.apply_import(code, hit["payload"], slugcat or "", opts)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("editmap_import_apply failed: %s", exc)
+            return {"ok": False, "error": "import_failed", "detail": str(exc)}
 
     def delete_region(self, code: str) -> dict:
         return region_store.delete_region(code)

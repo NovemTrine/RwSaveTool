@@ -32,7 +32,8 @@ import { useConfig } from './config.js'
 import { useUi } from './ui.js'
 import { regmapMap, regmapSvg } from '../api/regmap.js'
 import {
-  editmapGet, editmapPut, editmapDrop, editmapCommitDraft, editmapDropDraft
+  editmapGet, editmapPut, editmapDrop, editmapCommitDraft, editmapDropDraft,
+  editmapExport, editmapImportPick, editmapImportApply
 } from '../api/editmap.js'
 import { bgMapOf } from '../domain/mapPalette.js'
 
@@ -94,6 +95,16 @@ export const useEditMap = defineStore('editmap', {
     itemsHidden: 0,    // 锚房间不在图上的条数
     grid: 1,
 
+    /* 人工重标可达（P5）。三层分得很清，别混：
+       · `userReach`   —— **本机用户层**（本地真值）：保存时按它与 `savedReach` 算增量；
+       · `savedReach`  —— 上次写盘后的快照；
+       · `bundledReach`—— 随包层标过的（本机取消不了：增量层没有墓碑，与 items 同理）。
+       合并后的展示集合由 getter `reachSet` 现算（= 随包 ∪ 本机），不单独存一份 —— 
+       存两份就会在"标了又取消"之后慢慢漂。 */
+    userReach: [],
+    savedReach: [],
+    bundledReach: [],
+
     /* 来源与诊断 */
     layers: { bundled: 0, user: 0 },
     files: [],
@@ -116,7 +127,16 @@ export const useEditMap = defineStore('editmap', {
     overlaps: 0,
     editedCount: 0,
     undo: [],
-    redo: []
+    redo: [],
+
+    /* 分享与迁移（P6）。
+       `imp` 是 `editmap_import_pick` 回来的整包结构 + 两个界面状态：
+       `active`（当前看哪一区）/ `picked`（`{CODE: bool}`，整包默认只勾"没有草稿"的）。
+       不存"预览行"的派生数据 —— 那些每次从 `imp.regions` 现取，省得两份真相。 */
+    exBusy: '',        // '' | 'json' | 'zip' | 'import'
+    lastExport: null,  // {kind, path, name, at}
+    imp: null,
+    impSkipOrphans: true
   }),
 
   getters: {
@@ -143,6 +163,25 @@ export const useEditMap = defineStore('editmap', {
         const k = String(name || '').toUpperCase()
         return !!state.userRooms[k]
       }
+    },
+    /* 人工可达（P5）：随包 ∪ 本机的合并视图（后端 `load()` 同一条规则） */
+    reachSet(state) {
+      const out = {}
+      for (let i = 0; i < state.bundledReach.length; i++) out[state.bundledReach[i]] = true
+      for (let i = 0; i < state.userReach.length; i++) out[state.userReach[i]] = true
+      return out
+    },
+    reachList(state) {
+      const seen = {}
+      const out = []
+      state.bundledReach.concat(state.userReach).forEach((n) => {
+        const k = String(n || '').toUpperCase()
+        if (k && !seen[k]) { seen[k] = 1; out.push(k) }
+      })
+      return out.sort()
+    },
+    isBundledReach(state) {
+      return (name) => state.bundledReach.indexOf(String(name || '').toUpperCase()) >= 0
     }
   },
 
@@ -168,6 +207,11 @@ export const useEditMap = defineStore('editmap', {
       this.selectedItem = ''
       this.itemWarn = []
       this.itemsHidden = 0
+      this.imp = null
+      this.lastExport = null
+      this.userReach = []
+      this.savedReach = []
+      this.bundledReach = []
       const ok = await this.load()
       if (ok) await this.render(true)
       return ok
@@ -214,6 +258,7 @@ export const useEditMap = defineStore('editmap', {
       this.hasDraft = false
       this.savedRooms = clone(this.userRooms)
       this.savedItems = clone(this.items)
+      this.savedReach = (this.userReach || []).slice()
       this._closeNow()
       ui.showToast('已保存')
       return true
@@ -231,6 +276,8 @@ export const useEditMap = defineStore('editmap', {
       this.savedRooms = {}
       this.items = []
       this.savedItems = []
+      this.userReach = []
+      this.savedReach = []
       this.dirty = false
       this._closeNow()
       ui.showToast('已丢弃这次编辑')
@@ -249,11 +296,16 @@ export const useEditMap = defineStore('editmap', {
       this.selected = ''
       this.selection = []
       this.selectedItem = ''
+      /* 关编辑器时把导入预览一起清掉：它属于这次编辑会话，留着只会在下次打开时
+         弹出一份"上次的文件"的预览（还带着已经过期的分类结果）。 */
+      this.imp = null
       this.touched = false
       /* 退出后普通地图**必须**重取一次，不能只在 dirty 时重取：
          `dirty` 在每次提交后就清零了（改动即时写进草稿），按它判断会让
-         "保存完就退出"变成一次空操作 —— 被勾掉的房间还画在图上（实测踩到）。 */
-      if (map.isOpen && map.code === this.code) map.reloadGeometry(true)
+         "保存完就退出"变成一次空操作 —— 被勾掉的房间还画在图上（实测踩到）。
+         走 `refreshReach()` 而不是 `reloadGeometry()`：人工可达改的是**前端**的
+         隐藏集（P5），只重取图不重建模型的话，刚标成可达的房间仍然不进布局。 */
+      if (map.isOpen && map.code === this.code) map.refreshReach()
       this.dirty = false
       return had
     },
@@ -289,6 +341,9 @@ export const useEditMap = defineStore('editmap', {
       this.userRooms = clone(r.user || {})
       this.savedRooms = clone(r.user || {})
       this.savedItems = clone(r.userItems || this.items)
+      this.userReach = (r.userReach || []).slice()
+      this.savedReach = (r.userReach || []).slice()
+      this.bundledReach = (r.bundledReach || []).slice()
       this.hasDraft = !!r.draft
       this.dirty = false
       if (this.disabled) {
@@ -391,7 +446,12 @@ export const useEditMap = defineStore('editmap', {
     /* ---------------- 写 ---------------- */
 
     _snapshot() {
-      return { rooms: clone(this.userRooms), items: clone(this.items), grid: this.grid }
+      return {
+        rooms: clone(this.userRooms),
+        items: clone(this.items),
+        reach: (this.userReach || []).slice(),
+        grid: this.grid
+      }
     },
 
     _pushUndo() {
@@ -437,14 +497,31 @@ export const useEditMap = defineStore('editmap', {
       return any ? out : null
     },
 
+    /* reach 的增量（P5）：`{房号: true|false}`。
+       与 rooms / items 同一套 —— 用户层只留"本机标的"，随包层标过的那几间不抄下来
+       （抄下来以后随包层取消就再也透不过来）。 */
+    _reachPatch() {
+      const now = {}
+      ;(this.userReach || []).forEach((nm) => { now[String(nm).toUpperCase()] = true })
+      const was = {}
+      ;(this.savedReach || []).forEach((nm) => { was[String(nm).toUpperCase()] = true })
+      const out = {}
+      let any = false
+      Object.keys(now).forEach((k) => { if (!was[k]) { out[k] = true; any = true } })
+      Object.keys(was).forEach((k) => { if (!now[k]) { out[k] = false; any = true } })
+      return any ? out : null
+    },
+
     async commit() {
       const ui = useUi()
       const patch = this._patch()
       const its = this._itemsPatch()
-      if (!Object.keys(patch).length && !its) return true
+      const rp = this._reachPatch()
+      if (!Object.keys(patch).length && !its && !rp) return true
 
       const payload = { rooms: patch, grid: this.grid }
       if (its) payload.items = its
+      if (rp) payload.reach = rp
       this.saving = true
       /* **写草稿**（P3）：正式文件在整个编辑过程中一个字节都不动。
          退出时 `exit()` 会问"保存吗"，保存才 `commitDraft()` 落正式文件。 */
@@ -466,6 +543,7 @@ export const useEditMap = defineStore('editmap', {
       this.hasDraft = true
       this.savedRooms = clone(this.userRooms)
       this.savedItems = clone(this.items)
+      this.savedReach = (this.userReach || []).slice()
       this.hiddenList = (res.hidden || []).slice()
       this.orphans = res.orphans || []
       this.dirty = false
@@ -692,6 +770,68 @@ export const useEditMap = defineStore('editmap', {
       return this.commit()
     },
 
+    /* ---------------- 人工重标可达（P5） ----------------
+     *
+     * **只改显示**：图上按普通房间画（带一圈虚线框），完成度分母一个数都不动。
+     * 所以这个按钮对"已达房间里点一下"是**无害的**（不报错、不写重复数据），
+     * 但专属样式只出现在"算法上本来算不可达"的那几间 —— 见 `mapModel.reachSet`。
+     *
+     * 随包层标过的那几间本机取消不了：增量层没有墓碑（与 `bundledItems` 同一条限制），
+     * 这里明确拒绝并给一句提示，而不是让人点了没反应。
+     */
+    async toggleReach(name) {
+      const ui = useUi()
+      const nm = String(name || '').toUpperCase()
+      if (!nm) return false
+      const marked = !!this.reachSet[nm]
+      if (marked && this.isBundledReach(nm)) {
+        ui.showToast('这间的可达标记来自随包层，本机取消不了（要改得走 PR）')
+        return false
+      }
+      this._pushUndo()
+      const cur = (this.userReach || []).slice()
+      const at = cur.indexOf(nm)
+      if (marked) {
+        if (at >= 0) cur.splice(at, 1)
+      } else if (at < 0) {
+        cur.push(nm)
+      }
+      this.userReach = cur.sort()
+      this.dirty = true
+      return this.commit()
+    },
+
+    /* 批量标记（只处理真的需要变的：已达成想达标的那些跳过，不白写一次盘） */
+    async setReachMany(list, on) {
+      const names = (list || []).map((x) => String(x || '').toUpperCase()).filter(Boolean)
+      const todo = names.filter((nm) => !!this.reachSet[nm] !== !!on)
+      const bundled = todo.filter((nm) => this.isBundledReach(nm))
+      const work = todo.filter((nm) => this.bundledReach.indexOf(nm) < 0)
+      if (!work.length) {
+        if (bundled.length) {
+          useUi().showToast(bundled.length + ' 间的标记来自随包层，本机取消不了')
+        }
+        return false
+      }
+      this._pushUndo()
+      const cur = (this.userReach || []).slice()
+      work.forEach((nm) => {
+        const at = cur.indexOf(nm)
+        if (on) {
+          if (at < 0) cur.push(nm)
+        } else if (at >= 0) {
+          cur.splice(at, 1)
+        }
+      })
+      this.userReach = cur.sort()
+      this.dirty = true
+      const ok = await this.commit()
+      if (bundled.length) {
+        useUi().showToast(bundled.length + ' 间的标记来自随包层，本机取消不了')
+      }
+      return ok
+    },
+
     /* 单间还原：删掉本机记录 → 回到随包层 / 算法位置。 */
     async resetRoom(name) {
       const nm = String(name || '').toUpperCase()
@@ -708,6 +848,7 @@ export const useEditMap = defineStore('editmap', {
       const s = this.undo.pop()
       this.userRooms = s.rooms
       if (s.items) this.items = s.items
+      if (s.reach) this.userReach = s.reach
       this.grid = s.grid
       this.dirty = true
       return this.commit()
@@ -719,6 +860,7 @@ export const useEditMap = defineStore('editmap', {
       const s = this.redo.pop()
       this.userRooms = s.rooms
       if (s.items) this.items = s.items
+      if (s.reach) this.userReach = s.reach
       this.grid = s.grid
       this.dirty = true
       return this.commit()
@@ -850,6 +992,8 @@ export const useEditMap = defineStore('editmap', {
       this.savedRooms = {}
       this.items = []
       this.savedItems = []
+      this.userReach = []
+      this.savedReach = []
       this.selectedItem = ''
       this.hasDraft = false
       this.dirty = false
@@ -877,9 +1021,140 @@ export const useEditMap = defineStore('editmap', {
       const parts = [Object.keys(this.userRooms).length + ' 间人工坐标']
       if (this.hiddenList.length) parts.push(this.hiddenList.length + ' 间不显示')
       if (this.items.length) parts.push(this.items.length + ' 条文字')
+      if (this.reachList.length) parts.push(this.reachList.length + ' 间人工可达')
       if (this.overlaps) parts.push('仍有 ' + this.overlaps + ' 处重叠')
       ui.showToast('已保存 · ' + parts.join(' · '))
       return true
+    },
+
+    /* ---------------- 分享与迁移（P6） ---------------- */
+
+    /* 导出：`kind='json'` 单区 / `'zip'` 整包。`target` 给了就不弹对话框（回归用）。
+       导的是**用户层 + 草稿**（"编辑器里看到什么就导出什么"），不含随包层 ——
+       合并层导出去会让接收方把随包条目全变成"本机改动"，之后随包层更新再也透不过来。 */
+    async exportAs(kind, target) {
+      const ui = useUi()
+      const k = kind === 'zip' ? 'zip' : 'json'
+      this.exBusy = k
+      let r = null
+      try {
+        r = await editmapExport(this.code, this.role, k, target || '')
+      } catch (err) {
+        r = null
+      } finally {
+        this.exBusy = ''
+      }
+      if (!r || !r.ok) {
+        if (r && r.canceled) return { ok: false, canceled: true }
+        ui.showToast('导出失败：' + ((r && (r.detail || r.error)) || '未知错误'))
+        return { ok: false, error: (r && r.error) || 'failed' }
+      }
+      this.lastExport = {
+        kind: k, path: r.path || '', name: r.name || '', at: Date.now(),
+        codes: r.codes || []
+      }
+      if (k === 'zip') {
+        ui.showToast('已导出 ' + (r.count || 0) + ' 个区域 → ' + (r.name || '整包'))
+      } else {
+        let msg = '已导出 ' + (r.name || '文件') + '（' + (r.rooms || 0) + ' 间'
+        if (r.items) msg += ' · ' + r.items + ' 条文字'
+        if (r.reach) msg += ' · ' + r.reach + ' 间可达'
+        ui.showToast(msg + '）')
+      }
+      return r
+    },
+
+    /* 挑文件 → 冲突预览（**不写盘**）。`path` 给了就跳过对话框（回归用）。 */
+    async openImport(path) {
+      const ui = useUi()
+      this.exBusy = 'import'
+      let r = null
+      try {
+        r = await editmapImportPick(path || '', this.role)
+      } catch (err) {
+        r = null
+      } finally {
+        this.exBusy = ''
+      }
+      if (!r || !r.ok) {
+        if (r && r.canceled) return { ok: false, canceled: true }
+        ui.showToast('读不了这个文件：' + ((r && (r.detail || r.error)) || '未知错误'))
+        return { ok: false, error: (r && r.error) || 'failed' }
+      }
+      const regions = r.regions || []
+      const picked = {}
+      /* 默认勾选：整包只勾"没有草稿"的区（有草稿的导入必然被拒，先不勾省得白点） */
+      regions.forEach((x) => { picked[x.code] = !x.draft })
+      this.imp = Object.assign({}, r, {
+        regions,
+        active: (regions[0] && regions[0].code) || '',
+        picked
+      })
+      /* 预览**不**走 `ui.openModal`：编辑器本身就在 `#modal` 里（RegionMap 是那个
+         modal 的内容），再 openModal 一次会把编辑器整片卸载掉（实测：点「导入」直接
+         退出编辑，草稿还在但会话没了）。所以预览是编辑器自己盖在最上面的一层，
+         见 `MapEditor.vue` 的 `#ed-imp`。 */
+      return r
+    },
+
+    closeImport() {
+      this.imp = null
+    },
+
+    /* 应用勾选的区域。逐区走 `editmap_import_apply`，最后给一份汇总。 */
+    async applyImport() {
+      const ui = useUi()
+      const imp = this.imp
+      if (!imp) return { ok: false, error: 'no_preview' }
+      const codes = (imp.regions || [])
+        .filter((x) => x.ok && imp.picked[x.code])
+        .map((x) => x.code)
+      if (!codes.length) {
+        ui.showToast('没有勾选可导入的区域')
+        return { ok: false, error: 'nothing_picked' }
+      }
+      const out = { ok: true, regions: [], rooms: 0, items: 0, reach: 0, skipped: 0 }
+      for (let i = 0; i < codes.length; i++) {
+        const c = codes[i]
+        let r = null
+        try {
+          r = await editmapImportApply(c, this.role, imp.path, {
+            skipOrphans: !!this.impSkipOrphans, skipSame: true
+          })
+        } catch (err) {
+          r = null
+        }
+        out.regions.push({
+          code: c, ok: !!(r && r.ok),
+          error: (r && (r.error || r.detail)) || '', res: r || null
+        })
+        if (r && r.ok) {
+          out.rooms += Number((r.applied || {}).rooms || 0)
+          out.items += Number((r.applied || {}).items || 0)
+          out.reach += Number((r.applied || {}).reach || 0)
+          out.skipped += Number((r.skipped || {}).orphan || 0) +
+                         Number((r.skipped || {}).bad || 0)
+        }
+      }
+      this.imp = null
+      /* 当前区被导入过 → 重新读一遍（`load()` 会带回新的 userRooms）再重画。
+         别的区不管：它们的文件已经变了，下次打开编辑器自然读到。 */
+      if (codes.indexOf(this.code) >= 0) {
+        await this.load()
+        await this.render(true)
+      }
+      const bad = out.regions.filter((x) => !x.ok)
+      if (bad.length) {
+        const why = bad[0].error === 'draft_pending'
+          ? '有未保存的改动（先点「保存」再导入）'
+          : (bad[0].error || '未知错误')
+        ui.showToast(bad.length + ' 个区域没导进来：' + why)
+        return Object.assign(out, { ok: false, error: bad[0].error })
+      }
+      ui.showToast('已导入 ' + out.rooms + ' 间 · ' + out.items + ' 条文字' +
+        (out.reach ? ' · ' + out.reach + ' 间可达' : '') +
+        (out.skipped ? '（跳过 ' + out.skipped + ' 条孤儿/无效）' : ''))
+      return out
     }
   }
 })

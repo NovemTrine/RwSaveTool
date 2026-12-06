@@ -169,6 +169,11 @@ DEFAULT_UI = {
     # 必须登记——白名单一裁，表现就是"拖完重启又复原"（`regmapEngine` 那次踩过）。
     "mapSideW": None,
     "editSideW": None,
+    # 后门（P5）：人工重标可达要不要**也进完成度分母**。默认 False = 只改显示（D5）。
+    # 打开它会改所有区域表的百分比，`check_denom` 的口径也随之变化 —— 所以默认关，
+    # 且只在前端 `regionRoomSets(ctx.reachDenom)` 里生效（后端不参与分母）。
+    # 登记它的意义：将来若真要改口径，数据格式不用动，翻一个开关即可。
+    "reachAffectsDenom": False,
 }
 
 DEFAULT_CONFIG = {

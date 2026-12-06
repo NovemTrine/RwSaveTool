@@ -26,6 +26,7 @@ import { ctrlPoints, cubicD } from '../../domain/linkGeom.js'
 import { locateAll, baseOf } from '../../domain/itemGeom.js'
 import { useSideWidth } from '../../domain/sideWidth.js'
 import MapSrcBar from './MapSrcBar.vue'
+import EditImportModal from './EditImportModal.vue'
 import MapColors from './MapColors.vue'
 
 const emit = defineEmits(['close'])
@@ -1334,6 +1335,13 @@ function doBatchReset() {
   })
 }
 
+/* 批量「标可达 / 取消可达」（P5）。只改显示，不动分母 —— 界面上必须让人看得见
+   这句话，否则"标了可达百分比没变"会被当成 bug 报上来。 */
+function doBatchReach(on) {
+  const list = ed.selection.slice()
+  return ed.setReachMany(list, !!on)
+}
+
 /* ---------------- 快捷键 ---------------- */
 
 const KEY_TOOL = { v: 'move', m: 'marquee', h: 'hand', t: 'text' }
@@ -1370,6 +1378,7 @@ function onKey(ev) {
   }
   if (k === 'escape') {
     ev.preventDefault()
+    if (ed.imp) { ed.closeImport(); return }     /* 导入预览先关（它盖在最上面） */
     if (marq) endMarquee()
     armed.value = false
     syncArm()
@@ -1415,6 +1424,36 @@ function pickRow(n, ev) {
   armed.value = false
   syncArm()
   focusRoom(n.name)
+}
+
+/* ---------------- 分享与迁移（P6） ----------------
+ * 导出走"本机有效值"（用户层 + 草稿），所以编辑到一半也能导出，
+ * 导出的就是屏幕上看到的。导入走"挑文件 → 预览冲突 → 应用"，
+ * 应用后重新 `load()` + `render()`，把新数据画出来。
+ */
+const shareOpen = ref(false)
+
+const shareHint = computed(() => {
+  if (ed.exBusy === 'import') return '正在读文件…'
+  if (ed.exBusy === 'zip') return '正在打包…'
+  if (ed.exBusy === 'json') return '正在导出…'
+  const last = ed.lastExport
+  if (last && last.name) {
+    return (last.kind === 'zip' ? '上次导出整包：' : '上次导出：') + last.name
+  }
+  return ed.hasDraft
+    ? '导出的是本机改动，含未保存的草稿'
+    : '导出的是本机改动（不含随包层）'
+})
+
+function doExport(kind) {
+  if (ed.exBusy) return
+  ed.exportAs(kind)
+}
+
+function doImportPick() {
+  if (ed.exBusy) return
+  ed.openImport('')
 }
 
 onMounted(() => {
@@ -1466,7 +1505,7 @@ defineExpose({ fit, focusRoom, svgEl: () => svgEl })
         显示
       </label>
       <span class="ed-stat" id="ed-stat">
-        {{ editedCount }} 间人工 · {{ hiddenCount }} 间不显示<template v-if="ed.items.length"> · {{ ed.items.length }} 条文字</template><template v-if="ed.overlaps"> · <i class="warn">{{ ed.overlaps }} 处重叠</i></template>
+        {{ editedCount }} 间人工 · {{ hiddenCount }} 间不显示<template v-if="ed.reachList.length"> · {{ ed.reachList.length }} 间人工可达</template><template v-if="ed.items.length"> · {{ ed.items.length }} 条文字</template><template v-if="ed.overlaps"> · <i class="warn">{{ ed.overlaps }} 处重叠</i></template>
       </span>
       <!-- 编辑期间只写草稿，退出时才落正式文件。这个标记就是为了让人**知道**这件事，
            而不是以为"点过保存了"（顶栏右侧的「保存」按钮才是真落盘）。 -->
@@ -1528,6 +1567,22 @@ defineExpose({ fit, focusRoom, svgEl: () => svgEl })
           <button id="ed-batch-hide" type="button" @click="doBatchHidden(true)">不显示</button>
           <button id="ed-batch-show" type="button" @click="doBatchHidden(false)">显示</button>
           <button id="ed-batch-reset" type="button" @click="doBatchReset">还原</button>
+          <i class="ed-vline"></i>
+          <!-- P5：只改显示，不改分母。按钮标题写清楚，免得有人以为标了就能改百分比 -->
+          <button
+            id="ed-batch-reach"
+            type="button"
+            class="ed-reach-btn"
+            title="标成「人工可达」：图上按普通房间画（带虚线框），完成度仍按算法算"
+            @click="doBatchReach(true)"
+          >标可达</button>
+          <button
+            id="ed-batch-unreach"
+            type="button"
+            class="ed-reach-btn"
+            title="取消人工可达标记（随包层标过的取消不了）"
+            @click="doBatchReach(false)"
+          >取消可达</button>
           <i class="ed-vline"></i>
           <button
             v-for="a in ALIGN"
@@ -1725,6 +1780,50 @@ defineExpose({ fit, focusRoom, svgEl: () => svgEl })
           </div>
         </div>
 
+        <!-- P6：「分享与迁移」。导出单区 / 整包，导入别人的文件（先看冲突再决定）。
+             与上面两个抽屉同款折叠条 —— 平时收起，摆位时别占清单高度。 -->
+        <div class="ed-share" id="ed-share" :class="{ open: shareOpen }">
+          <button
+            class="ed-colors-head"
+            id="ed-share-toggle"
+            type="button"
+            :aria-expanded="shareOpen ? 'true' : 'false'"
+            @click="shareOpen = !shareOpen"
+          >
+            <i class="ed-caret">▸</i>
+            <span>分享与迁移</span>
+            <i class="ed-colors-hint">导出 · 导入 · 冲突预览</i>
+          </button>
+          <div v-show="shareOpen" class="ed-share-body" id="ed-share-body">
+            <div class="ed-share-bar">
+              <button
+                id="ed-export-json"
+                type="button"
+                :disabled="!!ed.exBusy"
+                title="导出这一区的编辑（`.editmap.json`）。分享给朋友，或提 PR 到 data/editmaps/"
+                @click="doExport('json')"
+              >导出这一区…</button>
+              <button
+                id="ed-export-zip"
+                type="button"
+                :disabled="!!ed.exBusy"
+                title="把本机所有区域的编辑打成一个 zip（备份 / 换机迁移）"
+                @click="doExport('zip')"
+              >导出整包…</button>
+            </div>
+            <div class="ed-share-bar">
+              <button
+                id="ed-import-open"
+                type="button"
+                :disabled="!!ed.exBusy"
+                title="读一个人的编辑文件（.json 单区 / .zip 整包），先看冲突再决定要不要用"
+                @click="doImportPick"
+              >导入文件…</button>
+            </div>
+            <div class="ed-share-hint" id="ed-share-hint">{{ shareHint }}</div>
+          </div>
+        </div>
+
         <div class="ed-tipbar">{{ hintText }}</div>
         <div class="ed-list" id="ed-list">
           <div
@@ -1747,6 +1846,24 @@ defineExpose({ fit, focusRoom, svgEl: () => svgEl })
               @change="ed.toggleHidden(n.name)"
             >
             <span class="ed-name">{{ n.name }}</span>
+            <!-- P5：人工重标可达。做成常驻小按钮而不是悬停才出现 —— 悬停态在回归里
+                 点得到（`.click()` 不看透明度），但真人找不到；而且"哪几间已标"要**扫一眼**
+                 就知道，不该靠鼠标一行行划过。 -->
+            <button
+              class="ed-rm-reach"
+              :class="{ on: ed.reachSet[n.name], lock: ed.isBundledReach(n.name) }"
+              type="button"
+              :data-ed-reach="n.name"
+              :disabled="isGate(n.name)"
+              :title="isGate(n.name)
+                ? '门不参与完成度，标可达没有意义'
+                : (ed.isBundledReach(n.name)
+                  ? '这间的可达标记来自随包层，本机取消不了'
+                  : (ed.reachSet[n.name]
+                    ? '人工可达：图上按可达画，完成度仍按算法（不计入分母）· 再点一次取消'
+                    : '标成人工可达（只改显示，不动完成度百分比）'))"
+              @click.stop="ed.toggleReach(n.name)"
+            >可</button>
             <i v-if="ed.userRooms[n.name]" class="ed-badge" title="本机改过">改</i>
             <i v-if="ed.hiddenSet[n.name]" class="ed-badge hid" title="不显示">隐</i>
           </div>
@@ -1760,6 +1877,27 @@ defineExpose({ fit, focusRoom, svgEl: () => svgEl })
             改动即时写入 <code>region_data/_editmaps/{{ ed.code }}.json</code>；
             随包层 <code>data/editmaps/</code> 不从这里改。
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- P6：导入预览。**必须是编辑器自己的一层**，不能走 `#modal` ——
+         编辑器本身就住在 `#modal` 里，再 openModal 一次会把整片编辑器卸载掉。 -->
+    <div v-if="ed.imp" class="ed-imp" id="ed-imp" @click.self="ed.closeImport()">
+      <div class="ed-imp-card">
+        <div class="ed-imp-head">
+          <b id="ed-imp-title">
+            {{ (ed.imp.regions || []).length > 1
+              ? '导入 ' + (ed.imp.regions || []).length + ' 个区域'
+              : '导入编辑文件' }}
+          </b>
+          <span class="ed-imp-name" id="ed-imp-name">{{ ed.imp.name }}</span>
+          <span class="grow"></span>
+          <button id="ed-imp-close" class="modal-close" type="button" aria-label="关闭"
+                  @click="ed.closeImport()">×</button>
+        </div>
+        <div class="ed-imp-body">
+          <EditImportModal />
         </div>
       </div>
     </div>

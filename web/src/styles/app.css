@@ -982,6 +982,9 @@
   /* 图例里「其他房间」那一格：与不可达同一套做法，只当计数标记 */
   .map-legend .lg-other{display:inline-block;width:9px;height:9px;border-radius:2px;
     border:1px dashed var(--dim);background:transparent;margin-right:5px;vertical-align:-1px}
+  /* P5：人工可达那一格 —— 与图上房间的框同一套颜色，虚线（"人工认的"与"算法算的"要能一眼分开） */
+  .map-legend .lg-reach{display:inline-block;width:9px;height:9px;border-radius:2px;
+    border:1.4px dashed #d8a24a;background:transparent;margin-right:5px;vertical-align:-1px}
   /* 缩放控制条：右下角，不挡房间 */
   .map-zoom{position:absolute;right:10px;bottom:10px;z-index:6;display:flex;align-items:center;
     gap:2px;padding:3px;border-radius:9px;border:1px solid var(--line);
@@ -1021,6 +1024,12 @@
   .geo-stage .rm.focus{opacity:1}
   .geo-stage .rm.focus .hit{stroke:#fff;stroke-width:2.4;stroke-opacity:.95}
   .geo-stage .rm:hover .hit{stroke:#9fe8ef;stroke-width:1.2;stroke-opacity:.5}
+  /* P5：人工重标可达 —— 图上**按普通房间画**（不压暗、不换填色），只加一圈琥珀色
+     虚线框当"这间是人工认的"标记。样式给得克制：它是提示，不是分类。 */
+  .geo-stage .rm.reach .hit{stroke:#d8a24a;stroke-width:1.4;stroke-opacity:.9;
+    stroke-dasharray:5 3.5}
+  .geo-stage .rm.reach:hover .hit{stroke:#f0bb62;stroke-width:2;stroke-opacity:1}
+  .geo-stage .rm.reach.focus .hit{stroke:#fff;stroke-width:2.4;stroke-opacity:.95}
   .geo-hold{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
     text-align:center;padding:0 18px;color:#7d8f99;font-size:12.5px;letter-spacing:.03em}
   .geo-hold.err{color:#e08a8a}
@@ -1363,8 +1372,7 @@
   /* P3：「文本与地名」。与「颜色和连线」同款抽屉（复用 .ed-colors-head），
      但列表是"一行一条"，展开高度按条数自适应，封顶 36vh。 */
   .ed-items{flex:none;border:1px solid var(--line);border-radius:8px;
-    background:var(--panel2);overflow:hidden}
-  .ed-items.open .ed-caret{transform:rotate(90deg)}
+    background:var(--panel2);overflow:hidden}  .ed-items.open .ed-caret{transform:rotate(90deg)}
   .ed-items-body{max-height:min(36vh,340px);overflow:auto;padding:4px 8px 8px;
     border-top:1px solid var(--line)}
   .ed-items-bar{display:flex;gap:6px;padding:4px 0 6px}
@@ -1403,6 +1411,77 @@
     color:var(--muted);cursor:pointer}
   .ed-item-acts button:disabled{opacity:.42;cursor:default}
   .ed-item-note{flex:1 1 100%;font-size:10.5px;line-height:1.45;color:#c9a227}
+
+  /* P6：「分享与迁移」。同款抽屉（复用 .ed-colors-head）；两行按钮 + 一行状态。
+     状态行常驻是有意的："上次导出到哪个文件"是这条流程唯一的反馈。 */
+  .ed-share{flex:none;border:1px solid var(--line);border-radius:8px;
+    background:var(--panel2);overflow:hidden}
+  .ed-share.open .ed-caret{transform:rotate(90deg)}
+  .ed-share-body{padding:4px 8px 8px;border-top:1px solid var(--line)}
+  .ed-share-bar{display:flex;gap:6px;padding:3px 0}
+  .ed-share-bar button{flex:1 1 auto;font:inherit;font-size:11px;padding:4px 6px;
+    border-radius:7px;border:1px solid var(--line);background:var(--panel);
+    color:var(--muted);cursor:pointer}
+  .ed-share-bar button:hover:not(:disabled){color:var(--text);
+    border-color:color-mix(in srgb,var(--teal) 45%,var(--line))}
+  .ed-share-bar button:disabled{opacity:.5;cursor:default}
+  .ed-share-hint{margin-top:2px;font-size:10.5px;line-height:1.45;color:var(--dim);
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+  /* P6：导入预览弹窗（`edit-import`）。四类冲突用色块区分，行内只显示"哪里变了"。 */
+  /* 它盖在编辑器上面（不是 `#modal`，见 MapEditor 里的注释）：z-index 要高过
+     `.ed-wrap`(30) 与 `.modal`(60)，但要低于 `#confbox`(95) 和 toast(1000)。 */
+  .ed-imp{position:fixed;inset:0;z-index:88;display:flex;align-items:center;
+    justify-content:center;background:rgba(4,6,10,.62);backdrop-filter:blur(2px);padding:20px}
+  .ed-imp-card{width:min(760px,94vw);max-height:86vh;display:flex;flex-direction:column;
+    background:var(--panel);border:1px solid var(--line2);border-radius:12px;
+    box-shadow:0 24px 60px rgba(0,0,0,.55);overflow:hidden}
+  .ed-imp-head{display:flex;align-items:center;gap:8px;padding:10px 12px;
+    border-bottom:1px solid var(--line)}
+  .ed-imp-head b{font-size:13px}
+  .ed-imp-name{font-size:11px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;
+    white-space:nowrap;max-width:46%}
+  .ed-imp-body{padding:10px 12px 12px;overflow:auto}
+  .imp-wrap{display:flex;flex-direction:column;gap:8px}
+  .imp-regions{display:flex;flex-direction:column;gap:2px;max-height:170px;overflow:auto;
+    border:1px solid var(--line);border-radius:8px;padding:4px}
+  .imp-region{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:6px;
+    font-size:11.5px;color:var(--muted);cursor:pointer}
+  .imp-region:hover{background:color-mix(in srgb,var(--text) 6%,transparent)}
+  .imp-region.on{background:color-mix(in srgb,var(--accent) 20%,transparent);color:var(--text)}
+  .imp-region.bad{opacity:.65}
+  .imp-region-sub{margin-left:auto;font-size:10.5px;color:var(--dim)}
+  .imp-warn{font-size:11px;line-height:1.5;padding:6px 8px;border-radius:7px;
+    border:1px solid color-mix(in srgb,#c9a227 40%,var(--line));
+    background:color-mix(in srgb,#c9a227 12%,transparent);color:#e3c98a}
+  .imp-warn code{font-size:10.5px;opacity:.85}
+  .imp-chips{display:flex;flex-wrap:wrap;gap:6px}
+  .imp-chip{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);
+    color:var(--muted);background:var(--panel)}
+  .imp-chip b{color:var(--text);font-weight:600}
+  .imp-chip.new{border-color:color-mix(in srgb,var(--teal) 45%,var(--line))}
+  .imp-chip.override{border-color:color-mix(in srgb,#c9a227 50%,var(--line))}
+  .imp-chip.orphan{border-color:color-mix(in srgb,#b06a3b 50%,var(--line))}
+  .imp-chip.bad{border-color:color-mix(in srgb,#c05555 50%,var(--line))}
+  .imp-rows{display:flex;flex-direction:column;gap:1px;max-height:min(42vh,340px);overflow:auto;
+    border:1px solid var(--line);border-radius:8px;padding:4px}
+  .imp-row{display:flex;align-items:baseline;gap:7px;padding:3px 6px;border-radius:6px;
+    font-size:11.5px;color:var(--muted)}
+  .imp-row .imp-kind{flex:none;font-style:normal;font-size:10px;padding:0 5px;border-radius:4px;
+    border:1px solid var(--line);color:var(--dim)}
+  .imp-row.new .imp-kind{color:var(--teal);border-color:color-mix(in srgb,var(--teal) 50%,var(--line))}
+  .imp-row.override .imp-kind{color:#c9a227;border-color:color-mix(in srgb,#c9a227 50%,var(--line))}
+  .imp-row.orphan .imp-kind{color:#c08a5e;border-color:color-mix(in srgb,#b06a3b 50%,var(--line))}
+  .imp-row.bad .imp-kind{color:#d88484;border-color:color-mix(in srgb,#c05555 50%,var(--line))}
+  .imp-row.same{opacity:.6}
+  .imp-row .imp-name{flex:none;max-width:180px;overflow:hidden;text-overflow:ellipsis;
+    white-space:nowrap;color:var(--text)}
+  .imp-row .imp-diff{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;
+    white-space:nowrap;font-size:11px}
+  .imp-opt{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted)}
+  .imp-actions{align-items:center;gap:8px}
+  .imp-hint{margin-left:auto;font-size:10.5px;color:var(--dim)}
+
   .ed-list{flex:1 1 auto;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:1px}
   .ed-row{display:flex;align-items:center;gap:6px;padding:3px 6px;border-radius:7px;
     font-size:11.5px;color:var(--muted);cursor:pointer;transition:background .1s}
@@ -1417,6 +1496,20 @@
   .ed-badge{flex:none;font-size:9.5px;font-style:normal;padding:1px 4px;border-radius:4px;
     border:1px solid color-mix(in srgb,var(--teal) 45%,var(--line));color:var(--teal)}
   .ed-badge.hid{border-color:var(--line);color:var(--dim)}
+  /* P5：行内的「可」—— 人工重标可达。未标时是条很淡的虚框（看得出可点但不抢视线），
+     标了才亮成琥珀色实框，与地图上的 `.rm.reach` 同一套颜色。 */
+  .ed-rm-reach{flex:none;font:inherit;font-size:10px;line-height:1;padding:2px 4px;
+    border-radius:4px;border:1px dashed color-mix(in srgb,var(--dim) 60%,transparent);
+    background:transparent;color:var(--dim);cursor:pointer;transition:.12s}
+  .ed-rm-reach:hover{border-color:#d8a24a;color:#e8bd74}
+  .ed-rm-reach.on{border:1px solid #d8a24a;color:#f0c880;
+    background:color-mix(in srgb,#d8a24a 18%,transparent)}
+  .ed-rm-reach.lock{cursor:not-allowed}
+  .ed-rm-reach:disabled{opacity:.3;cursor:default}
+  .ed-batch .ed-reach-btn{border-color:color-mix(in srgb,#d8a24a 45%,var(--line));
+    color:#d8a24a}
+  .ed-batch .ed-reach-btn:hover{border-color:#d8a24a;color:#f0c880;
+    background:color-mix(in srgb,#d8a24a 14%,transparent)}
   .ed-empty{font-size:11.5px;color:var(--dim);padding:10px 4px;text-align:center}
   .ed-foot{font-size:10.5px;line-height:1.55;color:var(--dim);border-top:1px solid var(--line);
     padding-top:6px}

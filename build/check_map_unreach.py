@@ -166,7 +166,10 @@ def main() -> int:
 
     def open_map(code):
         js("window.__rwTest.map(%s);" % json.dumps(code))
-        for _ in range(50):
+        # 50 次 × 0.4 s = 20 s 在 SB（97 间 / 14 层 / 478 边）这种最大区上不够：
+        # 冷布局 + 首次 SVG 序列化实测能到 25–35 s，脚本会拿着空舞台继续跑，
+        # 后面 4 条断言全变假红（“图上 N 间 = -1”就是这么来的）。给到 45 s。
+        for _ in range(110):
             if (js("document.querySelectorAll('.rm[data-room]').length") or 0) > 0:
                 return settle()
             time.sleep(0.4)

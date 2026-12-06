@@ -158,7 +158,8 @@ export function variantRoomSets(rd, hit) {
 }
 
 /* 区域房间集：优先走「角色专属地图变体」，否则按层合并。
- * ctx: { strict, excludedMap }  —— 只被 applyConditional 用到 */
+ * ctx: { strict, excludedMap, reach, reachDenom }
+ *      —— 前两个被 applyConditional 用到；后两个是 P5 的**后门**，见 structKeys 那一段。 */
 export function regionRoomSets(rd, slugcat, ctx) {
   if (!rd || !rd.layers) return null
   var vhit = findVariant(rd, slugcat)
@@ -371,10 +372,22 @@ export function applyConditional(rd, sets, slugcat, ctx) {
      删掉的话用户想看"这区还有哪些是别的猫的房"就查不到了 —— 那正是本次要修的东西。 */
   applyConditionalLinks(rd, sets, slugcat)
   var struct = structuralIslands(sets, slugcat, cond, strict)
+  /* P5 后门（默认关）：`ctx.reachDenom` 为真时，人工重标可达的房间**也进分母**。
+     默认关 —— D5 的决定是"只改显示"，改分母会让所有区域表的百分比同时变，
+     而且与 `check_denom`（比口径）的期望不同。数据格式不用动，翻开关即可。 */
+  var reachExtra = []
+  if (ctx && ctx.reachDenom && ctx.reach) {
+    Object.keys(ctx.reach).forEach(function (k) {
+      var up = String(k).toUpperCase()
+      if (struct[up]) { delete struct[up]; reachExtra.push(up) }
+    })
+  }
   var structKeys = Object.keys(struct).sort()
   sets.structural = struct
   sets.structuralRooms = structKeys
   sets.structuralDropped = structKeys.length
+  sets.reachDenom = !!(ctx && ctx.reachDenom)
+  sets.reachInDenom = reachExtra.sort()
   var sShel = 0, sGate = 0
   structKeys.forEach(function (k) {
     if (sets.shelters[k]) sShel++

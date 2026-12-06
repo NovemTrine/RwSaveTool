@@ -33,6 +33,8 @@ const REGISTRY = {
   'region-data': RegionDataModal,
   'source-name': SourceNameDialog,
   'region-import': RegionImportModal,
+  /* 编辑文件的导入预览（P6）不在这里：它必须叠在**编辑器**上，而编辑器本身
+     就是 `#modal` 的内容 —— 走这个壳会把编辑器卸载掉。见 MapEditor 的 `#ed-imp`。 */
   translations: TranslationsModal,
   theme: ThemeModal
 }
@@ -44,10 +46,14 @@ function close() {
 }
 
 /* Esc 是**分层**的（旧实现：配色 → 房间卡 → 地图）。房间卡与配色各有自己的监听，
-   这里必须让路，否则「Esc 只关卡片、地图不关」这条契约会红。 */
+   这里必须让路，否则「Esc 只关卡片、地图不关」这条契约会红。
+   P6 起编辑器里的导入预览（`#ed-imp`）也在这条链上：它盖在地图上，
+   Esc 该先关它 —— 由 `MapEditor.onKey` 处理，这里同样让路（否则会连地图一起关掉，
+   编辑器跟着卸载，等于"按个 Esc 把编辑会话弄丢了"）。 */
 function covered() {
   return !!(document.querySelector('#rp-modal:not([hidden])') ||
-            document.querySelector('#room-modal:not([hidden])'))
+            document.querySelector('#room-modal:not([hidden])') ||
+            document.querySelector('#ed-imp'))
 }
 
 function onKey(e) {

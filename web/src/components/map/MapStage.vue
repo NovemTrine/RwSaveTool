@@ -109,6 +109,24 @@ function paintMarks() {
     g.classList.toggle('dim', c.dim)
     g.classList.toggle('unreach', c.unreach)
     g.classList.toggle('struct', c.other)
+    /* P5：人工重标可达 —— 图上按普通房间画，但加一圈专属虚线框并在提示里说明
+       "不计入完成度"（百分比不跟它走，不交代的话看着像算错了）。 */
+    g.classList.toggle('reach', !!c.reach)
+    /* 悬停提示：用 SVG 原生的 `<title>`，不额外做气泡层（它会跟着缩放一起变位置，
+       而且盖在图上点不到房间）。同一条只加一次 —— `paintMarks` 每次开关都会重跑。 */
+    const tip = g.querySelector('title.rm-reach-tip')
+    if (c.reach) {
+      g.setAttribute('data-reach', '1')
+      if (!tip) {
+        const t = document.createElementNS('http://www.w3.org/2000/svg', 'title')
+        t.setAttribute('class', 'rm-reach-tip')
+        t.textContent = '人工标记可达：图上按可达画，完成度仍按算法（不计入分母）'
+        g.insertBefore(t, g.firstChild)
+      }
+    } else {
+      g.removeAttribute('data-reach')
+      if (tip) tip.parentNode.removeChild(tip)
+    }
   }
 }
 

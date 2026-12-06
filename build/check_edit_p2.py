@@ -12,6 +12,10 @@
     5. 撤销 / 重做把文件改回去
     6. 退出编辑后普通地图**真的少画那一间**（说明 hide 进了装配层，不是 display:none）
     7. 丢掉用户层后回到算法排布
+    8. （P3）文本框 / 子区域地名：拖动、自动落位、字号字体、锚房间跟着走
+    9. （P3）编辑期间只写草稿；退出时问"保存吗"；选「不保存」后磁盘上一个字节都没变
+   10. （P5）人工重标可达：只改显示。标了之后图上直接画出来、带 `.rm.reach`、图例对得上，
+       而**完成度百分比一位不变**（这条是整批唯一不能妥协的断言）
 
 产物： build/_shots/edit_p2.bmp
 
@@ -29,6 +33,7 @@ import shutil
 import sys
 import tempfile
 import time
+import zipfile
 from ctypes import wintypes
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -802,11 +807,11 @@ def read_draft(code: str) -> dict | None:
 
 
 def read_patch(code: str) -> dict:
-    """编辑期间的"当前改动"：草稿里的补丁（rooms / items / grid）。"""
+    """编辑期间的"当前改动"：草稿里的补丁（rooms / items / reach / grid）。"""
     d = read_draft(code) or {}
     p = d.get("patch") or {}
     return {"rooms": p.get("rooms") or {}, "items": p.get("items") or {},
-            "grid": p.get("grid")}
+            "reach": p.get("reach") or {}, "grid": p.get("grid")}
 
 
 def main() -> int:
@@ -1636,6 +1641,131 @@ def main() -> int:
             else:
                 check("批量「不显示」把两间一起写进 JSON", False, f"只找到 {len(vis)} 间可选")
 
+            # ---- P5：人工重标可达（**只改显示，不改分母**）----
+            # 这一批最容易做错的地方不是写盘，是"标了之后百分比跟着变"。
+            # 所以除了数据路径，还要逐位比对完成度（`region().pct`）。
+            #
+            # 挑房间的顺序：本区结构性孤岛 → 本区"这一局走不到" → 换一个有不可达房间的区。
+            # ⚠️ 两个坑都踩过：① `reach()` 不传角色就没有种子，闭包会算成"全都可达"，
+            #   整段静默跳过；② 当前打开的小区（LH 19 间）本来就全探索过，没有可标的房间。
+            role0 = (loads(js("JSON.stringify(window.__rwTest.mapReach())")) or {}).get("role") or ""
+            rsets = loads(js("JSON.stringify(window.__rwTest.roomSets(%s))"
+                             % json.dumps(code))) or {}
+            structs = [k for k in (rsets.get("structural") or {})
+                       if not k.startswith("GATE_")]
+            if not structs:
+                rj = loads(js("JSON.stringify(window.__rwTest.reach(%s, %s))"
+                              % (json.dumps(code), json.dumps(role0)))) or {}
+                structs = [k for k in (rj.get("unreachableRooms") or [])
+                           if not k.startswith("GATE_")]
+            rcode = code
+            if not structs:
+                for alt in ("SB", "GW", "CC", "SU", "HI", "DS", "MS", "LF"):
+                    if alt == code:
+                        continue
+                    rj = loads(js("JSON.stringify(window.__rwTest.reach(%s, %s))"
+                                  % (json.dumps(alt), json.dumps(role0)))) or {}
+                    if rj.get("missing"):
+                        continue
+                    rooms = [k for k in (rj.get("unreachableRooms") or [])
+                             if not k.startswith("GATE_")]
+                    if rooms:
+                        structs, rcode = rooms, alt
+                        break
+            info["p5"] = {"region": rcode, "candidates": structs[:8]}
+            if structs and rcode != code:
+                js("window.__rwTest.map(%s)" % json.dumps(rcode))
+                wait_until("document.querySelectorAll('#geo-stage .rm[data-room]').length>0", 40)
+                time.sleep(1.6)
+            if structs:
+                js("window.__rwTest.editOpen(); true")
+                wait_until("!!document.getElementById('geo-edit')", 20)
+                wait_until("document.querySelectorAll('#geo-edit-stage .rm[data-room]').length>0", 40)
+                time.sleep(0.8)
+                # 只挑**画得出来**的房间：`regmap_map` 的节点表就是"能布局的那些"，
+                # 没有地形文件的房号（`SB_E05TE` 这种）图上永远没有 `<g>`，
+                # 标了也验不出任何东西（第一版就挑中了它，两条断言假红）。
+                structs = [k for k in structs
+                           if js("!!window.__rwTest.editNode(%s)" % json.dumps(k))]
+                info["p5"]["drawable"] = structs[:8]
+            if structs:
+                tgt = structs[0]
+                info["p5"]["target"] = tgt
+                pct0 = (loads(js("JSON.stringify(window.__rwTest.region(%s))"
+                                 % json.dumps(rcode))) or {}).get("pct")
+
+                js("window.__rwTest.editReach(%s, true)" % json.dumps(tgt))
+                time.sleep(1.6)
+                rch = loads(js("JSON.stringify(window.__rwTest.editReachState())")) or {}
+                patch0 = read_patch(rcode).get("reach") or {}
+                check("标可达立刻进草稿（`{房号: true}`，不落正式文件）",
+                      bool(patch0.get(tgt)) and tgt in (rch.get("user") or []),
+                      f"patch={patch0} user={rch.get('user')}")
+                check("清单行上的「可」变成已标状态",
+                      int(rch.get("els") or 0) >= 1, f"on={rch.get('els')}")
+
+                # 再点一次 = 取消（同一个按钮两个方向，不留"只能标不能撤"的坑）
+                js("window.__rwTest.editReach(%s, false)" % json.dumps(tgt))
+                time.sleep(1.4)
+                rch2 = loads(js("JSON.stringify(window.__rwTest.editReachState())")) or {}
+                check("再点一次取消标记（本机用户层里没有了）",
+                      tgt not in (rch2.get("user") or []),
+                      str(rch2.get("user"))[:120])
+
+                # 留着给地图页验：再标一次 → 保存 → 退出
+                js("window.__rwTest.editReach(%s, true)" % json.dumps(tgt))
+                time.sleep(1.4)
+                js("window.__rwTest.editSave()")
+                time.sleep(1.4)
+                docp5 = read_doc(rcode) or {}
+                roles5 = docp5.get("roles") or {}
+                inrole = [rn for rn, ov in roles5.items()
+                          if isinstance(ov, dict) and tgt in (ov.get("reach") or [])]
+                info["p5"]["roles"] = {k: (v or {}).get("reach") for k, v in roles5.items()}
+                check("reach 按角色写进 `roles.<角色>.reach`（不是区域级）",
+                      len(inrole) == 1, str(roles5)[:170])
+
+                js("window.__rwTest.editExit('save')")
+                wait_until("!document.getElementById('geo-edit')", 12)
+                time.sleep(0.5)
+                sel = "#geo-stage .rm[data-room=%s]" % json.dumps(tgt)
+                # 退出后地图是**冷布局**（SB 实测 2–3 s），固定 sleep 会读到上一版 SVG
+                # （旧图里这间本来是隐藏的，于是断言假红）。所以按"出现"轮询。
+                present = wait_until("!!document.querySelector(%s)" % json.dumps(sel), 25)
+                time.sleep(0.8)
+                mr = loads(js("JSON.stringify(window.__rwTest.mapReach())")) or {}
+                info["p5"]["map"] = mr
+                check("退出后普通地图直接画出这间（不必开「不可达房间显示」）",
+                      bool(present), f"{tgt} 不在图上 · list={str(mr.get('list'))[:80]}")
+                check("画出来的这间带人工可达虚线框（`.rm.reach`）",
+                      int(mr.get("els") or 0) >= 1, f"els={mr.get('els')}")
+                check("图例多出「人工可达」一栏，数字是这一区的标记数",
+                      bool(mr.get("legendShown")) and str(mr.get("n")) in str(mr.get("legend")),
+                      str(mr.get("legend")))
+                pct1 = (loads(js("JSON.stringify(window.__rwTest.region(%s))"
+                                 % json.dumps(rcode))) or {}).get("pct")
+                check("完成度百分比一位都没变（只改显示，不改分母）",
+                      pct0 == pct1, f"{pct0} → {pct1}")
+
+                # 收尾：取消掉，别把这一区的人工可达带进后面的断言
+                js("window.__rwTest.editOpen(); true")
+                wait_until("!!document.getElementById('geo-edit')", 20)
+                time.sleep(0.8)
+                js("window.__rwTest.editReach(%s, false)" % json.dumps(tgt))
+                time.sleep(1.4)
+                js("window.__rwTest.editExit('save')")
+                wait_until("!document.getElementById('geo-edit')", 12)
+                time.sleep(1.0)
+                if rcode != code:
+                    # 换过区：切回来再继续（后面 `r2` 比的是原区的房间数）
+                    js("window.__rwTest.map(%s)" % json.dumps(code))
+                    wait_until("document.querySelectorAll('#geo-stage .rm[data-room]').length>0", 40)
+                    time.sleep(1.4)
+                api.editmap_drop(rcode, "")
+            else:
+                check("这一区有「算法上不可达」的房间可标可达（没有就跳过）", True,
+                      "candidates 为空：" + str(list((rsets or {}).keys()))[:100])
+
             # ---- 丢掉用户层 → 回到算法排布 ----
             drop = api.editmap_drop(code, "")
             check("能丢掉本机用户层", bool(drop.get("ok")), str(drop)[:120])
@@ -1726,6 +1856,231 @@ def main() -> int:
                   loads(js("JSON.stringify({w:document.querySelector('.map-side').style.width})"))
                   .get("w") in ("", "clamp(280px, 24%, 380px)"),
                   str(js("(document.querySelector('.map-side')||{}).style.width")))
+
+            # ---- P6：导出 / 导入 / 冲突预览 ----
+            # 这一批有两条硬约束，都在这段里守：
+            #   ① 导出**不含本机路径**（`C:\...` 随 PR 进仓库就是 R-09 那个风险；
+            #      `build/check_release_leak.py` 是第二道，这里守第一道）；
+            #   ② 导入只写用户层，**绝不碰随包层**（`data/editmaps/` 一个文件都不能多）。
+            def wait_file(path, timeout=15.0):
+                end = time.time() + timeout
+                while time.time() < end:
+                    if os.path.isfile(path):
+                        return True
+                    time.sleep(0.2)
+                return False
+
+            io_dir = os.path.join(TMP_EDIT, "io")
+            os.makedirs(io_dir, exist_ok=True)
+            bundle_dir = os.path.join(ROOT, "data", "editmaps")
+            bundle_before = sorted(os.listdir(bundle_dir)) if os.path.isdir(bundle_dir) else []
+
+            js("window.__rwTest.editOpen(); true")
+            wait_until("!!document.getElementById('geo-edit')", 20)
+            wait_until("document.querySelectorAll('#geo-edit-stage .rm[data-room]').length>0", 40)
+            time.sleep(0.8)
+            js("(function(){var t=document.getElementById('ed-share-toggle');if(t) t.click();return true;})()")
+            time.sleep(0.5)
+            check("右栏有「分享与迁移」抽屉，导出两个 + 导入一个按钮都在（人能点到）",
+                  js("(function(){var box=document.getElementById('ed-share');"
+                     "return !!(box&&box.classList.contains('open')&&"
+                     "document.getElementById('ed-export-json')&&"
+                     "document.getElementById('ed-export-zip')&&"
+                     "document.getElementById('ed-import-open'));})()"))
+            nd6 = loads(js("JSON.stringify(window.__rwTest.editNode(%s))" % json.dumps(a))) or {}
+            mx = round(float(nd6.get("x") or 0) + 1.7, 3)
+            my = round(float(nd6.get("y") or 0) + 0.9, 3)
+            js("window.__rwTest.editMove(%s, %r, %r)" % (json.dumps(a), mx, my))
+            time.sleep(1.8)
+            patch6 = read_patch(code).get("rooms") or {}
+            out_json = os.path.join(io_dir, code + ".editmap.json")
+            js("window.__rwTest.editExport('json', %s)" % json.dumps(out_json))
+            got_json = wait_file(out_json)
+            raw6 = ""
+            exp = {}
+            try:
+                with open(out_json, encoding="utf-8") as fh:
+                    raw6 = fh.read()
+                exp = json.loads(raw6)
+            except (OSError, ValueError):
+                pass
+            info["p6"] = {"export": {"ok": got_json, "bytes": len(raw6), "keys": sorted(exp)}}
+            check("导出这一区：文件真的落地，带 kind / code / basedOn.roomSet",
+                  got_json and exp.get("kind") == "rw-savetool-editmap" and
+                  exp.get("code") == code and
+                  len(str((exp.get("basedOn") or {}).get("roomSet") or "")) == 12,
+                  f"{got_json} {str(exp)[:110]}")
+            rooms6 = exp.get("rooms") or {}
+            check("导出内容含**未保存的草稿**（拖过的那间就在里面，坐标一致）",
+                  a in rooms6 and
+                  round(float((rooms6.get(a) or {}).get("x") or -1), 3) ==
+                  round(float((patch6.get(a) or {}).get("x") or -2), 3),
+                  f"{a} in={a in rooms6} exp={rooms6.get(a)} patch={patch6.get(a)}")
+            check("导出文件里没有本机路径（盘符 / Users / 用户主目录）",
+                  ("C:\\" not in raw6) and ("Users" not in raw6) and ("/home/" not in raw6),
+                  raw6[:150])
+            check("导出不带时间戳（同一内容反复导出字节相同，PR 里好 diff）",
+                  "updatedAt" not in raw6 and "exportedAt" not in raw6, raw6[:120])
+
+            # 退出选「不保存」→ 用户层空着，导入前后对比才干净
+            js("window.__rwTest.editExit('discard')")
+            wait_until("!document.getElementById('geo-edit')", 12)
+            time.sleep(1.0)
+            check("丢弃草稿后用户层是空的（导入前的前提）",
+                  read_doc(code) is None and read_draft(code) is None,
+                  f"doc={read_doc(code)} draft={read_draft(code)}")
+
+            js("window.__rwTest.editOpen(); true")
+            wait_until("!!document.getElementById('geo-edit')", 20)
+            wait_until("document.querySelectorAll('#geo-edit-stage .rm[data-room]').length>0", 40)
+            time.sleep(0.8)
+            js("window.__rwTest.editImportOpen(%s)" % json.dumps(out_json))
+            got_modal = wait_until("!!document.getElementById('imp-apply')", 20)
+            time.sleep(0.5)
+            st = loads(js("JSON.stringify(window.__rwTest.editImportStats())")) or {}
+            info["p6"]["preview"] = st
+            check("导入弹窗出来，四类计数在 DOM 上与预览数据一致",
+                  got_modal and st.get("open") is True and
+                  st.get("ui", {}).get("new") == st.get("counts", {}).get("new") and
+                  st.get("ui", {}).get("override") == st.get("counts", {}).get("override"),
+                  str(st)[:170])
+            check("这一条判成「新增」（本机用户层里没有），行也画出来了",
+                  st.get("counts", {}).get("new") == 1 and int(st.get("rows") or 0) >= 1,
+                  str(st)[:170])
+            check("同一套房间数据 → 不报指纹漂移", st.get("drift") is False,
+                  f"drift={st.get('drift')}")
+
+            js("window.__rwTest.editImportApply()")
+            applied = wait_until("!document.getElementById('imp-apply')", 20)
+            time.sleep(1.8)
+            doc6 = read_doc(code) or {}
+            got6 = (doc6.get("rooms") or {}).get(a) or {}
+            check("应用后写进用户层，坐标与导出的一模一样（round-trip 不丢精度）",
+                  applied and round(float(got6.get("x") or -1), 3) == mx and
+                  round(float(got6.get("y") or -1), 3) == my,
+                  f"file={got6} expect=({mx},{my})")
+            check("导入后编辑器重读了一遍（清单里这间带上「改」标）",
+                  int(js("document.querySelectorAll('#ed-list .ed-row.ed').length") or 0) >= 1,
+                  str(js("document.querySelectorAll('#ed-list .ed-row.ed').length")))
+
+            js("window.__rwTest.editImportOpen(%s)" % json.dumps(out_json))
+            wait_until("!!document.getElementById('imp-apply')", 20)
+            time.sleep(0.5)
+            st2 = loads(js("JSON.stringify(window.__rwTest.editImportStats())")) or {}
+            check("同一份文件再导一次 → 全判「相同」（不会把房间又标成改过）",
+                  st2.get("counts", {}).get("same") == 1 and
+                  st2.get("counts", {}).get("new") == 0, str(st2.get("counts")))
+            js("window.__rwTest.editImportApply()")
+            wait_until("!document.getElementById('imp-apply')", 20)
+            time.sleep(1.0)
+
+            # 手搓一份"指纹不同 + 一个孤儿 + 一间真要改"的文件
+            orphan = "ZZ_NOT_A_ROOM"
+            craft = os.path.join(io_dir, "craft.json")
+            with open(craft, "w", encoding="utf-8") as fh:
+                json.dump({"kind": "rw-savetool-editmap", "schema": 1, "code": code,
+                           "space": "layout", "basedOn": {"roomSet": "deadbeef0000"},
+                           "rooms": {orphan: {"x": 1, "y": 1}, b: {"x": 7.5, "y": 8.5}}},
+                          fh, ensure_ascii=False)
+            js("window.__rwTest.editImportOpen(%s)" % json.dumps(craft))
+            wait_until("!!document.getElementById('imp-apply')", 20)
+            time.sleep(0.5)
+            st3 = loads(js("JSON.stringify(window.__rwTest.editImportStats())")) or {}
+            info["p6"]["drift"] = st3.get("counts")
+            check("指纹不同 → 预览标「这份编辑针对另一套房间数据」",
+                  st3.get("drift") is True, str(st3)[:120])
+            check("本机没有的房号归「孤儿」，另一间归「新增」",
+                  st3.get("counts", {}).get("orphan") == 1 and
+                  st3.get("counts", {}).get("new") == 1, str(st3.get("counts")))
+            js("window.__rwTest.editImportApply()")
+            wait_until("!document.getElementById('imp-apply')", 20)
+            time.sleep(1.8)
+            rooms7 = (read_doc(code) or {}).get("rooms") or {}
+            check("默认跳过孤儿：不存在的房号没有写进用户层，该改的那间进去了",
+                  orphan not in rooms7 and b in rooms7,
+                  f"orphan={orphan in rooms7} b={b in rooms7}")
+
+            # 本机把这间藏了、别人的文件只给坐标 → 导入后必须**真的显示**
+            # （`save()` 对同一条是逐字段合并；不显式写 `hidden:false`，隐藏会留下，
+            #   而预览写着「不显示 → (x, y)」，等于骗人 —— 这条就是那个坑的护栏）
+            cur = read_doc(code) or {}
+            cur.setdefault("rooms", {})[b] = {"hidden": True}
+            with open(file_path(code), "w", encoding="utf-8") as fh:
+                json.dump(cur, fh, ensure_ascii=False, indent=1)
+            unhide = os.path.join(io_dir, "unhide.json")
+            with open(unhide, "w", encoding="utf-8") as fh:
+                json.dump({"kind": "rw-savetool-editmap", "schema": 1, "code": code,
+                           "space": "layout", "rooms": {b: {"x": 2.5, "y": 3.25}}}, fh)
+            js("window.__rwTest.editImportOpen(%s)" % json.dumps(unhide))
+            wait_until("!!document.getElementById('imp-apply')", 20)
+            time.sleep(0.5)
+            js("window.__rwTest.editImportApply()")
+            wait_until("!document.getElementById('imp-apply')", 20)
+            time.sleep(1.8)
+            after6 = ((read_doc(code) or {}).get("rooms") or {}).get(b) or {}
+            check("本机藏着的房间，导入坐标后显式写 `hidden:false`（预览说显示就真显示）",
+                  after6.get("hidden") is False and
+                  round(float(after6.get("x") or -1), 3) == 2.5, str(after6))
+
+            out_zip = os.path.join(io_dir, "pack.zip")
+            js("window.__rwTest.editExport('zip', %s)" % json.dumps(out_zip))
+            got_zip = wait_file(out_zip)
+            names_z = []
+            try:
+                with zipfile.ZipFile(out_zip) as zf:
+                    names_z = zf.namelist()
+            except (OSError, zipfile.BadZipFile):
+                names_z = []
+            check("整包导出 = `editmaps/<CODE>.json` + manifest.json",
+                  got_zip and ("editmaps/%s.json" % code) in names_z and
+                  "manifest.json" in names_z, str(names_z)[:150])
+            js("window.__rwTest.editImportOpen(%s)" % json.dumps(out_zip))
+            wait_until("!!document.getElementById('imp-apply')", 20)
+            time.sleep(0.5)
+            stz = loads(js("JSON.stringify(window.__rwTest.editImportStats())")) or {}
+            check("整包导入认得里面的区域（kind=zip、代号对得上、默认勾选）",
+                  stz.get("kind") == "zip" and code in (stz.get("codes") or []) and
+                  code in (stz.get("picked") or []), str(stz)[:150])
+            js("window.__rwTest.editImportClose()")
+            time.sleep(0.6)
+
+            # 有草稿时导入会被拒：草稿与导入都是"本机待生效的值"，叠一起分不清谁赢
+            nd6b = loads(js("JSON.stringify(window.__rwTest.editNode(%s))" % json.dumps(b))) or {}
+            js("window.__rwTest.editMove(%s, %r, %r)" % (
+                json.dumps(b), float(nd6b.get("x") or 0) + 2.5, float(nd6b.get("y") or 0)))
+            time.sleep(1.8)
+            before_txt = ""
+            try:
+                with open(file_path(code), encoding="utf-8") as fh:
+                    before_txt = fh.read()
+            except OSError:
+                before_txt = ""
+            js("window.__rwTest.editImportOpen(%s)" % json.dumps(out_json))
+            wait_until("!!document.getElementById('imp-apply')", 20)
+            time.sleep(0.5)
+            st4 = loads(js("JSON.stringify(window.__rwTest.editImportStats())")) or {}
+            check("有草稿时预览就先说一句「先保存再导入」", st4.get("warnDraft") is True,
+                  str(st4)[:120])
+            js("window.__rwTest.editImportApply()")
+            time.sleep(1.8)
+            after_txt = ""
+            try:
+                with open(file_path(code), encoding="utf-8") as fh:
+                    after_txt = fh.read()
+            except OSError:
+                after_txt = ""
+            check("草稿在时导入**一个字节都没写**（被后端拒了）",
+                  before_txt == after_txt and bool(before_txt),
+                  f"{len(before_txt)} → {len(after_txt)}")
+
+            # 收尾：丢弃草稿 + 清掉用户层，别把这一区的文件留给后续
+            js("window.__rwTest.editExit('discard')")
+            wait_until("!document.getElementById('geo-edit')", 12)
+            time.sleep(1.0)
+            api.editmap_drop(code, "")
+            bundle_after = sorted(os.listdir(bundle_dir)) if os.path.isdir(bundle_dir) else []
+            check("全程没有碰随包层（`data/editmaps/` 一个文件都没多）",
+                  bundle_before == bundle_after, f"{bundle_before} → {bundle_after}")
         except Exception as exc:  # noqa: BLE001
             errors.append(f"worker: {exc!r}")
         finally:

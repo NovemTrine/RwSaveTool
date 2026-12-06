@@ -49,7 +49,10 @@ function makeSeen(roomMarks) {
  * @param {boolean} o.mapUnreach   「不可达房间显示」按钮
  * @param {boolean} o.mapOtherRooms 设置里「其他房间一并显示」
  * @param {string} o.muFilter      当前清单标签（'all'|'unseen'|'seen'|'other'|'unreach'）
- * @param {object} o.strictCtx     传给 regionRoomSets 的 ctx（严格口径 / 手工排除表）
+ * @param {object} o.strictCtx     传给 regionRoomSets 的 ctx（严格口径 / 手工排除表 / 后门）
+ * @param {Array|Object} o.manualReach 人工重标可达的房号（P5）。**只改显示**：
+ *                                 它们从「不可达 / 其他房间」归档里摘出来，
+ *                                 但 `regionRoomSets` 的 `denom` 一个数都不动。
  */
 export function buildMapModel(o) {
   const opts = o || {}
@@ -62,6 +65,14 @@ export function buildMapModel(o) {
   const state = {
     mapUnreach: !!opts.mapUnreach,
     mapOtherRooms: !!opts.mapOtherRooms
+  }
+
+  /* 人工重标可达（P5）。两种形态都认：数组（桥接回包）或 `{房号: 1}`。 */
+  const manual = {}
+  const mr = opts.manualReach
+  if (Array.isArray(mr)) mr.forEach((n) => { manual[String(n || '').toUpperCase()] = 1 })
+  else if (mr && typeof mr === 'object') {
+    Object.keys(mr).forEach((n) => { if (mr[n]) manual[String(n).toUpperCase()] = 1 })
   }
 
   const sets = regionRoomSets(rd, slugcat, opts.strictCtx)
@@ -77,22 +88,39 @@ export function buildMapModel(o) {
   /* A-09 归档（不是删除）：
        · `story`（这条世界线不存在：`_PAST` / `DREAM` / `PV_END`）→ 归「不可达」
        · `role`（整片只有别的角色到得了）→ 归「其他房间」
-     两类都在 `sets.names` 里，所以能上图、能开房间卡，只是默认藏着。 */
+     两类都在 `sets.names` 里，所以能上图、能开房间卡，只是默认藏着。
+     P5：人工重标可达的那几间**不归档**（只影响这里，`sets.structural` 本身没改）。 */
   const storySet = {}
   const otherSet = {}
   Object.keys(sets.structural || {}).forEach((k) => {
+    if (manual[k]) return
     if (sets.structural[k] === 'story') storySet[k] = 1
     else otherSet[k] = 1
   })
 
-  const unreachSet = {}
+  /* 闭包认出的「这一局走不到」。先原样留一份 —— 人工可达的专属样式要知道
+     "这间本来是算不可达的"，而下面那一步会把它从 `unreachSet` 里摘掉。 */
+  const rawUnreach = {}
   ;(reach.unreachableRooms || []).forEach((n) => {
     const k = String(n).toUpperCase()
     if (otherSet[k]) return /* 已归「其他房间」，不再算一遍不可达 */
-    unreachSet[k] = 1
+    rawUnreach[k] = 1
   })
-  /* 世界线不存在的那些，不管闭包怎么判都归「不可达」：它压根不在正常流程里 */
-  Object.keys(storySet).forEach((k) => { unreachSet[k] = 1 })
+  Object.keys(storySet).forEach((k) => { rawUnreach[k] = 1 })
+
+  const unreachSet = {}
+  Object.keys(rawUnreach).forEach((k) => { if (!manual[k]) unreachSet[k] = 1 })
+
+  /* P5：图上按"普通房间"画、但要标出来的那几间 —— 人工标了可达 **且** 算法上
+     本来不认（结构性归档 / 闭包不可达）。只对这类房间加专属样式，
+     否则"给一间本来就可达的房标可达"也会无端多出一圈虚线，看着像出错了。 */
+  const reachSet = {}
+  Object.keys(manual).forEach((k) => {
+    if (!sets.names[k]) return
+    if (sets.gates && sets.gates[k]) return
+    if (!rawUnreach[k] && !(sets.structural && sets.structural[k])) return
+    reachSet[k] = 1
+  })
 
   /* 声明专属（`EXCLUSIVEROOM` / `HIDEROOM`）：后端按角色根本没装配，画不到图上，
      但用户要能查到 —— 所以只进清单、只开房间卡。 */
@@ -157,6 +185,11 @@ export function buildMapModel(o) {
     otherList,
     nUnreach: Object.keys(unreachSet).length,
     nOther: otherList.length,
+    /* P5：人工重标可达（`reachSet` = 其中"本来算不可达"的那几间，画布上带专属样式；
+       `manualReach` = 文件里的全表，含"本来就可达"的无害标记） */
+    reachSet,
+    manualReach: manual,
+    nReach: Object.keys(reachSet).length,
     visited,
     visitedCodes,
     listState,
@@ -165,6 +198,7 @@ export function buildMapModel(o) {
     isSeen: isSeenName,
     isOther,
     isUnreach,
+    isReach: (nm) => !!reachSet[String(nm || '').toUpperCase()],
     isHiddenNow,
     hideList,
     byTab,
@@ -254,8 +288,16 @@ export function deriveFromSvg(model, svgRoomNames) {
     const nm = geoIdx[k]
     if (!isGateName(nm) && m.otherSet[k]) otherOnMap++
   })
+  /* P5：图上带「人工可达」专属样式的房间数（与 `reachSet` 同口径，只数画出来的） */
+  let reachOnMap = 0
+  Object.keys(geoIdx).forEach((k) => {
+    if (m.reachSet[k]) reachOnMap++
+  })
 
-  return { geoIdx, mapNames, noFile, gateNames, gateOnMap, hiddenUnreach, hiddenOther, otherOnMap }
+  return {
+    geoIdx, mapNames, noFile, gateNames, gateOnMap, hiddenUnreach, hiddenOther,
+    otherOnMap, reachOnMap
+  }
 }
 
 /**
@@ -289,6 +331,9 @@ export function tabCounts(model, derived) {
 /* 清单标签页：顺序按需求方定的来 —— 全部 → 未探索 → 已探索 → 其他房间 → 不可达。
    「其他房间」与「不可达」只在开关打开且有内容时出现，否则默认界面上一个字都不多。 */
 export function tabsFor(model, counts) {
+  /* 模型还没建好时返回空表，而不是抛错：`MapSide` 的 computed 在首帧就会跑
+     （弹窗一开、模型还没赋值的那一帧），抛 TypeError 会让整个弹窗渲染失败。 */
+  if (!model || !counts) return []
   const tabs = [
     ['all', '全部', counts.total],
     ['unseen', '未探索', counts.unseen],
@@ -311,6 +356,9 @@ export function statText(model, derived, counts, echoCount) {
       (model.showOther() ? '' : '（设置里勾选可一并显示）'))
   }
   if (derived.noFile.length) tails.push('另有 ' + derived.noFile.length + ' 间无地形文件')
+  /* P5：人工重标可达必须显式交代 —— 不给这一句，用户会以为"图上能走、百分比却没变"
+     是算错了。数字只报**本来算不可达**的那几间（`nReach` 已是这个口径）。 */
+  if (model.nReach) tails.push('人工可达 ' + model.nReach + ' 间（不计入完成度）')
   if (derived.gateNames.length) {
     tails.push('大门 ' + derived.gateNames.length + ' 座' +
       (derived.gateOnMap ? '（图上 ' + derived.gateOnMap + '）' : '（未上图）'))

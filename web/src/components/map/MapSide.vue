@@ -84,6 +84,12 @@ const showOtherLegend = computed(() => {
   void props.revision
   return !!(map.model && map.model.showOther())
 })
+/* P5：只要这一区有"人工标了可达、但算法上本来不认"的房间，就露这一栏 ——
+   它是**必须交代**的那一笔账（图上能走、百分比不动）。 */
+const reachN = computed(() => {
+  void props.revision
+  return map.model ? (map.model.nReach || 0) : 0
+})
 const otherOnMap = computed(() => {
   void props.revision
   return map.derived ? map.derived.otherOnMap : 0
@@ -322,6 +328,7 @@ function toast(msg) {
       <span><i style="background:transparent;border:1.4px solid var(--accent)"></i>已探索</span>
       <span id="map-unreach-legend" :hidden="!showUnreachLegend" title="不在正常流程里会遇到的房间（世界线不存在 / 这一局走不到）"><i class="lg-unreach"></i>不可达 <b id="map-unreach-n">{{ counts.unreach }}</b></span>
       <span id="map-other-legend" :hidden="!showOtherLegend" title="只有别的角色战役才到得了的房间"><i class="lg-other"></i>其他房间 <b id="map-other-n">{{ otherOnMap }}</b></span>
+      <span id="map-reach-legend" :hidden="!reachN" title="人工在「编辑地图」里标成可达的房间：图上按可达画，完成度仍按算法算（不计入分母）"><i class="lg-reach"></i>人工可达 <b id="map-reach-n">{{ reachN }}</b></span>
       <span id="map-stat">{{ statMain }}<template v-if="statTails.length"><br>{{ statTails.join(' · ') }}</template></span>
     </div>
 
@@ -342,6 +349,10 @@ function toast(msg) {
         这一层只影响显示，不动完成度百分比。<br>
         <b>大门</b>（<code>GATE_*</code>）画成虚线圈出的小房间，贴在区域边界那间房上，
         点开房间卡能看业力门槛；门不计进「N 间」的完成度。<br>
+        <b>人工可达</b>（图例里那一栏）：在「编辑地图」里把一间<b>算法上算不可达</b>
+        的房间标成可达后，它按普通房间画在图上、带一圈虚线框。
+        <b>这一层只改显示</b> —— 完成度百分比仍按算法算，所以会出现「图上能走、
+        统计里仍算不可达」。要改口径得翻配置里的后门（默认关），别指望它改分母。<br>
         <b>水 / 酸液 / 沙</b>按房间设置画：水在岩壁下面（只有空的格子才显色），
         沙从沙面往下堆满。<br>
         <b>可通行色（含子区域色）与背景结构色</b>不手调：从区域调色板提取；

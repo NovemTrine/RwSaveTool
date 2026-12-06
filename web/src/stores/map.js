@@ -31,6 +31,7 @@ import {
 } from '../domain/mapModel.js'
 import { regionRoomSets } from '../domain/completion.js'
 import { regmapSvg, curveOf, annoOf } from '../api/regmap.js'
+import { editmapReach } from '../api/editmap.js'
 import { bgMapOf, structColor } from '../domain/mapPalette.js'
 
 const ZERO_COUNTS = { total: 0, seen: 0, unseen: 0, unreach: 0, other: 0 }
@@ -89,6 +90,11 @@ export const useMap = defineStore('map', {
     /* 来源切换 */
     srcBusy: false,
     visBusy: false,
+
+    /* 人工重标可达（P5）：编辑文件里那几间"其实到得了"的房号。
+       **必须在建模型之前拿到** —— 它决定 `hideList`（哪些房间进布局），
+       等 `regmap_svg` 回包就晚了（`hide` 已经发出去了）。 */
+    reach: [],
 
     /* 高清层 */
     hiLoaded: false,
@@ -153,27 +159,27 @@ export const useMap = defineStore('map', {
       }
 
       const vis = collectVisited(session.currentCampaign, key)
-      const model = buildMapModel({
-        rd,
-        slugcat,
-        regionCode: key,
-        visited: vis.visited,
-        visitedCodes: vis.codes,
-        ghosts: (session.currentCampaign && session.currentCampaign.ghosts) || {},
-        roomMarks: marksOf(useConfig().getUi('roomMarks', {}), key),
-        mapUnreach: this.mapUnreach,
-        mapOtherRooms: this.mapOtherRooms,
-        muFilter: this.listState,
-        strictCtx: this._ctx()
-      })
+
+      /* 弹窗先开、模型紧跟着同步建好（中间**不许有 await**，否则首帧会拿
+         `model === null` 渲染，`MapSide` 的 `tabsFor()` 直接抛错、整个弹窗白屏）。
+         `reach` 不在这条路上等：它只决定"人工标了可达的那几间要不要进布局"，
+         绝大多数区域根本没有编辑文件 —— 为了它把首屏推迟几百毫秒不值得。 */
+      this.isOpen = true
+      ui.openModal('region-map', { title: this.title, sub: '', full: true })
+
+      const seq0 = this.openSeq
+      const model = this._mkModel(vis)
       this.model = markRaw(model)
       this.listState = model.listState
       this.sub = mapSubText(rd, model.sets, slugcat)
-
-      this.isOpen = true
-      ui.openModal('region-map', { title: this.title, sub: this.sub, full: true })
+      ui.modal.sub = this.sub
 
       await this.reload(false)
+      /* 首屏之后再补 reach：真的标了可达才重排一次（那几间才会从隐藏集里出来）。 */
+      this.loadReach().then((list) => {
+        if (seq0 !== this.openSeq || !this.isOpen || !list.length) return false
+        return this._applyReach()
+      }).catch(() => {})
       return true
     },
 
@@ -209,6 +215,7 @@ export const useMap = defineStore('map', {
           指纹整体偏移（GW 76→72、LM 103→95）。 */
       this.srcBusy = false
       this.visBusy = false
+      this.reach = []
       this.hiLoaded = false
       this.hiBusy = false
       this.bgGroups = []
@@ -223,7 +230,82 @@ export const useMap = defineStore('map', {
 
     _ctx() {
       const session = useSession()
-      return { strict: session.strictEnabled, excludedMap: session.excludedMap }
+      const denom = useConfig().getUi('reachAffectsDenom') === true
+      return {
+        strict: session.strictEnabled,
+        excludedMap: session.excludedMap,
+        /* 后门（P5，默认关）：开关打开时人工可达才进分母。这里与建模型用的是
+           同一份 `reach` 与同一个开关，否则"画布口径"与"分母口径"会分叉。 */
+        reach: denom ? this.reachMap() : null,
+        reachDenom: denom
+      }
+    },
+
+    /* `reach` 的 `{房号: 1}` 形态（`regionRoomSets` 与 `buildMapModel` 都能吃） */
+    reachMap() {
+      const out = {}
+      ;(this.reach || []).forEach((nm) => { out[String(nm).toUpperCase()] = 1 })
+      return out
+    },
+
+    /* 按当前状态建一份地图模型（打开 / 切来源 / reach 变化都走这里） */
+    _mkModel(vis) {
+      const session = useSession()
+      const v = vis || collectVisited(session.currentCampaign, this.code)
+      return buildMapModel({
+        rd: this.rd,
+        slugcat: this.slugcat,
+        regionCode: this.code,
+        visited: v.visited,
+        visitedCodes: v.codes,
+        ghosts: (session.currentCampaign && session.currentCampaign.ghosts) || {},
+        roomMarks: marksOf(useConfig().getUi('roomMarks', {}), this.code),
+        mapUnreach: this.mapUnreach,
+        mapOtherRooms: this.mapOtherRooms,
+        muFilter: this.listState,
+        manualReach: this.reach,
+        strictCtx: this._ctx()
+      })
+    },
+
+    /* 取人工重标可达的房号表（P5）。窄得只有一张表 —— 它要在**取图之前**到位。 */
+    async loadReach() {
+      if (!this.code) {
+        this.reach = []
+        return []
+      }
+      let r = null
+      try {
+        r = await editmapReach(this.code, this.slugcat)
+      } catch (err) {
+        r = null
+      }
+      this.reach = (r && r.ok && Array.isArray(r.reach)) ? r.reach.slice() : []
+      return this.reach
+    },
+
+    /* 编辑器里改过 reach（或刚退出编辑器）→ 重取一份、重建模型、按新隐藏集重排。
+       为什么必须重建模型：`reach` 改的是**前端**的 hideList（不像 `hidden` 那样由
+       后端装配期剔除），不重建的话「标了可达」的房间仍然进不了布局。 */
+    async refreshReach() {
+      if (!this.isOpen || !this.rd) return false
+      await this.loadReach()
+      return this._applyReach()
+    },
+
+    /* 按当前 `reach` 重建模型并重排（`refreshReach` / `open()` 的后半段共用）。 */
+    _applyReach() {
+      if (!this.isOpen || !this.rd) return false
+      const model = this._mkModel()
+      if (!model) return false
+      this.model = markRaw(model)
+      /* 重建后标签页可能变了（比如"不可达"栏空了）—— 与 `open()` 一样要把
+         store 的 `listState` 对齐模型算出来的那个，否则清单会筛一个不存在的标签。 */
+      this.listState = model.listState
+      this.sub = mapSubText(this.rd, model.sets, this.slugcat)
+      useUi().modal.sub = this.sub
+      this.rev++
+      return this.reloadGeometry(true)
     },
 
     /* ---------------- 取图 ---------------- */
@@ -359,7 +441,9 @@ export const useMap = defineStore('map', {
           dim: !seen,
           gate,
           other,
-          unreach
+          unreach,
+          /* P5：人工重标可达（且算法上本来不认）—— 专属虚线框 + 提示 */
+          reach: !!m.reachSet[k]
         }
       })
       return out
@@ -474,19 +558,7 @@ export const useMap = defineStore('map', {
       }
 
       const vis = collectVisited(useSession().currentCampaign, this.code)
-      const model = buildMapModel({
-        rd: this.rd,
-        slugcat: this.slugcat,
-        regionCode: this.code,
-        visited: vis.visited,
-        visitedCodes: vis.codes,
-        ghosts: (useSession().currentCampaign && useSession().currentCampaign.ghosts) || {},
-        roomMarks: marksOf(useConfig().getUi('roomMarks', {}), this.code),
-        mapUnreach: this.mapUnreach,
-        mapOtherRooms: this.mapOtherRooms,
-        muFilter: this.listState,
-        strictCtx: this._ctx()
-      })
+      const model = this._mkModel(vis)
       if (model) {
         this.model = markRaw(model)
         this.sub = mapSubText(this.rd, model.sets, this.slugcat)

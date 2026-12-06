@@ -564,6 +564,48 @@ export function installRwTest(session, config) {
     return editStore().toggleHidden(name)
   }
 
+  /* ---- P5：人工重标可达 ----
+   * `on` 不给 = 翻转（与界面按钮同一条路）；给了 = 明确设成可达 / 不可达。
+   * 返回「设完之后本机用户层里有没有这间」——脚本据此判断"这一次真的写进去了"。 */
+  T.editReach = function (name, on) {
+    const e = editStore()
+    const nm = String(name || '').toUpperCase()
+    if (on === undefined || on === null) return e.toggleReach(nm)
+    const want = !!on
+    if (want === !!e.reachSet[nm]) return true
+    return e.toggleReach(nm)
+  }
+
+  /* 可达标记的全景读数。`merged` 是画布口径（随包 ∪ 本机），`user` 是本机用户层 ——
+     回归要分别验"显示出来了"和"增量只写了本机这一条"。 */
+  T.editReachState = function () {
+    const e = editStore()
+    return {
+      n: (e.reachList || []).length,
+      merged: (e.reachList || []).slice(),
+      user: (e.userReach || []).slice(),
+      bundled: (e.bundledReach || []).slice(),
+      els: document.querySelectorAll('#ed-list .ed-rm-reach.on').length
+    }
+  }
+
+  /* 普通地图页的人工可达读数（P5）：`list` 是拿出来当隐藏集依据的那份房号表，
+     `els` 是画布上带 `.reach` 的 `<g>` 数，`legend` 是图例那一栏的文本。 */
+  T.mapReach = function () {
+    const m = useMap()
+    const lg = document.getElementById('map-reach-legend')
+    return {
+      code: m.code,
+      role: m.slugcat || '',
+      list: (m.reach || []).slice(),
+      n: (m.model && m.model.nReach) || 0,
+      els: document.querySelectorAll('#geo-stage .rm.reach').length,
+      legend: lg ? (lg.textContent || '').trim() : '',
+      legendShown: !!(lg && !lg.hidden),
+      stat: (m.stat && (m.stat.tails || []).join(' · ')) || ''
+    }
+  }
+
   T.editResetRoom = function (name) {
     return editStore().resetRoom(name)
   }
@@ -591,6 +633,68 @@ export function installRwTest(session, config) {
     if (m === 'save') { e._saveAndExit(); return true }
     if (m === 'discard') { e._discardAndExit(); return true }
     return e.exit()
+  }
+
+  /* ---- P6：导出 / 导入 ----
+   * 三个钩子都走**真实的 store 动作**，只是把"系统文件对话框"换成一个显式路径
+   * （`target` / `path`）。对话框没法在回归里点，但别的每一步都是产品代码：
+   * 导出 → 冲突分类 → 应用 → 重新 load/render。 */
+
+  /* 导出：`kind` = 'json'（单区）/ 'zip'（整包）；`target` 给了就不弹对话框。 */
+  T.editExport = function (kind, target) {
+    return editStore().exportAs(String(kind || 'json'), String(target || ''))
+  }
+
+  /* 打开导入预览（不写盘）。`path` 给了就跳过对话框。 */
+  T.editImportOpen = function (path) {
+    return editStore().openImport(String(path || ''))
+  }
+
+  /* 预览弹窗的读数：**DOM 上的数字**（不是 store 里的字段），
+     这样"四类冲突到底有没有画出来"也被测到。 */
+  T.editImportStats = function () {
+    const e = editStore()
+    const imp = e.imp || {}
+    const box = document.getElementById('ed-imp')
+    const active = (imp.regions || []).filter((r) => r.code === imp.active)[0] || {}
+    const num = (id) => {
+      const n = document.getElementById(id)
+      if (!n) return -1
+      const m = (n.textContent || '').match(/\d+/)
+      return m ? Number(m[0]) : -1
+    }
+    return {
+      open: !!box,
+      name: imp.name || '',
+      kind: imp.kind || '',
+      active: imp.active || '',
+      codes: (imp.regions || []).map((r) => r.code),
+      picked: Object.keys(imp.picked || {}).filter((c) => imp.picked[c]),
+      counts: active.counts || {},
+      ui: {
+        new: num('imp-new'), override: num('imp-override'),
+        orphan: num('imp-orphan'), bad: num('imp-bad')
+      },
+      rows: document.querySelectorAll('#imp-rows .imp-row').length,
+      drift: !!document.getElementById('imp-drift'),
+      warnDraft: !!document.getElementById('imp-draft'),
+      apply: !!document.getElementById('imp-apply'),
+      skipOrphans: !!e.impSkipOrphans
+    }
+  }
+
+  /* 应用。`opts` 可带 `{skipOrphans:false}`（验"孤儿也能硬导进来"）。 */
+  T.editImportApply = function (opts) {
+    const e = editStore()
+    if (opts && typeof opts === 'object' && 'skipOrphans' in opts) {
+      e.impSkipOrphans = !!opts.skipOrphans
+    }
+    return e.applyImport()
+  }
+
+  T.editImportClose = function () {
+    editStore().closeImport()
+    return !editStore().imp
   }
 
   /* 有没有草稿（磁盘上的 `<CODE>.draft.json`）+ 正式层是否被动过。

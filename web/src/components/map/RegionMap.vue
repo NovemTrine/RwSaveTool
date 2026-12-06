@@ -247,6 +247,8 @@ function publishCtx() {
         seen: document.querySelectorAll('#geo-stage .rm.seen').length,
         unreach: document.querySelectorAll('#geo-stage .rm.unreach').length,
         other: document.querySelectorAll('#geo-stage .rm.struct').length,
+        /* P5：人工重标可达的专属虚线框（`MapStage.paintMarks` 按模型贴的 class） */
+        reach: document.querySelectorAll('#geo-stage .rm.reach').length,
         links: document.querySelectorAll('#geo-stage .ln').length,
         inner: document.querySelectorAll('#geo-stage .ln.in').length,
         bars: document.querySelectorAll('#geo-stage .rm path[style*="--rg-b"],#geo-stage .rm path[style*="--rg-p"]').length,

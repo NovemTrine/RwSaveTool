@@ -3,7 +3,7 @@
 > **一句话**：改代码前后跑同一条命令，确认"数字没悄悄变"。
 >
 > 脚本：`build/baseline.py`　基线文件：`build/baseline/baseline.json`
-> 建立于 v1.3.3（W-09），2026-11-30。当前切片：**24 战役 / 232 区域条目 / 16 个区域指纹 / 90 个钩子**（快照锁定其中 57 个，见 §2.2）。
+> 建立于 v1.3.3（W-09），2026-11-30。当前切片：**24 战役 / 232 区域条目 / 16 个区域指纹 / 98 个钩子**（快照锁定其中 57 个，见 §2.2）。
 
 ---
 
@@ -88,8 +88,10 @@ BASELINE OK
 
 记录钩子的**存在性、类型、形参个数**。少一个 = 回归脚本全废，属于必须挡住的回归。
 
-> **数字**：`rwTest.js` 实际注册 **74** 个（v1.5.0 新增 12 个 `edit*`），而快照里钉的是 **57** 个 ——
-> 后加的 17 个（`export*` 5 个 + `edit*` 12 个）**没有进快照**，所以基线不会因为它们而红。
+> **数字**：`rwTest.js` 实际注册 **98** 个（本轮 P6 又 +5：`editExport` / `editImportOpen` /
+> `editImportStats` / `editImportApply` / `editImportClose`），
+> 而快照里钉的是 **57** 个 —— 后加的那些（`export*` 6 个、`edit*` 35 个、`mapReach` 1 个）
+> **没有进快照**，所以基线不会因为它们而红。
 > 要动钩子签名时，先补齐这些的说明再 `--update`，别让"新钩子无人守"变成习惯。
 
 > 注意：这里只钉"接口在不在、形状对不对"，**不钉返回值的形状**。返回值对不对由
@@ -256,9 +258,10 @@ d 由 `roomSets()` 抽样 4 个区（SU / CC / GW / MS）取真实房间名列�
 |---|---|---|
 | `setStrict` | 1 | 切口径（`true` = 严格）并 `recompute()` → `true` |
 | `roomSets` | 3 | `(code, slugcat, withDetail)` → `{total, roleDrop, manualDrop, condDrop, strict, names}`；`withDetail` 另带 `shelters / gates / nbr`；无数据 → `{missing:true}` |
-| `reach` | 3 | `(code, slugcat, visited)` → A-03 闭包结果 `{mode, seeds, total, reachable, reachableUnvisited, unreachable, unreachableRooms, reachableUnvisitedRooms}`；`visited` 传 `null` 用当前存档，传数组则用它造用例；无数据 → `null` |
+| `reach` | 3 | `(code, slugcat, visited)` → A-03 闭包结果 `{mode, seeds, total, reachable, reachableUnvisited, unreachable, unreachableRooms, reachableUnvisitedRooms}`；`visited` 传 `null` 用当前存档，传数组则用它造用例；无数据 → `null`。**不传 `slugcat` 就没有种子，闭包会算成"全都可达"**（用错了会静默得到空 `unreachableRooms`） |
+| `mapReach` | 0 | **P5**：地图页的人工可达读数 `{code, role, list, n, els, legend, legendShown, stat}`；`list` 是决定隐藏集的那份房号表，`els` 是画布上 `.rm.reach` 的个数 |
 
-### 3.8 区域地图人工编辑器（P2 / P3）
+### 3.8 区域地图人工编辑器（P2 / P3 / P5 / P6）
 
 编辑器自成一套状态（`stores/editmap.js`），钩子只驱动**数据路径**：几何走 store，
 鼠标手感留给组件 —— 手感类断言（参考线、连线跟随、框选举起的手臂）由
@@ -293,6 +296,13 @@ d 由 `roomSets()` 抽样 4 个区（SU / CC / GW / MS）取真实房间名列�
 | `editItemBox` | 1 | 文字命中矩形的**屏幕**矩形（验"渲染出来的位置"） |
 | `editDraft` | 0 | `{hasDraft, dirty, active}`：编辑期间只写草稿，正式文件不动（**P3**） |
 | `editExit` | 1 | 退出（`'save'` / `'discard'` 直接执行；不给则走真实流程 = 弹"保存 / 不保存 / 继续编辑"） |
+| `editReach` | 2 | **P5**：标 / 取消人工可达。`on` 不给 = 翻转；给了 = 明确设成可达（`true`）/ 取消（`false`），与界面按钮同一条路。随包层标过的取消会被拒 |
+| `editReachState` | 0 | **P5**：可达标记全景 `{n, merged, user, bundled, els}`；`merged` 是画布口径（随包 ∪ 本机），`user` 是本机用户层（增量只应写它） |
+| `editExport` | 2 | **P6**：`(kind, target)` 导出。`kind` = `json`（单区）/ `zip`（整包）；`target` 给了就**不弹对话框**（回归用），页面不传 |
+| `editImportOpen` | 1 | **P6**：读一个编辑文件 → 冲突预览（**不写盘**）→ `{regions, errors}`；`path` 给了跳过对话框 |
+| `editImportStats` | 0 | **P6**：预览面板读数 —— `counts` 来自 store，`ui` 是 **DOM 上的数字**（验"四类真的画出来了"）；`rows` / `drift` / `warnDraft` / `apply` 同在 |
+| `editImportApply` | 1 | **P6**：应用勾选的区（`opts.skipOrphans` 可改）；逐区 `editmap_import_apply`，返回汇总 |
+| `editImportClose` | 0 | **P6**：关掉预览（不写盘）→ `bool` |
 
 ---
 
