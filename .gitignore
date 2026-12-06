@@ -30,6 +30,8 @@ build/_backup/
 build/_clean_region_data/
 build/_release_stage/
 build/_release_smoke/
+# WebView2 的临时 profile：探针跑一次就生成几十个缓存文件，且 Local State 里带本机用户名
+build/_wvprofile/
 _test/
 *.spec
 

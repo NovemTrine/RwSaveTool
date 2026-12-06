@@ -924,6 +924,14 @@ def main() -> int:
 
             # 版式用 DOM 尺寸断言，不靠截图比像素：截图只能人眼看，
             # 而"顶栏溢出 / 侧栏压住舞台"这类问题是可以用矩形算出来的。
+            #
+            # ⚠️ 量之前先双击分隔条复原：`editSideW` 会被上一次运行记住（下面那条拖动断言
+            #    写的是夹紧后的下界 240），而脚本开头 `save_config(..., null)` 只清磁盘、
+            #    清不了**这次进程里**已经加载的配置（前端 store 在开窗时就读了）。
+            #    不复原的话，这条会量到上一轮的 240 而假红（实测踩到）。
+            js("(function(){var h=document.getElementById('ed-split');"
+               "if(h) h.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));return true;})()")
+            time.sleep(0.5)
             geo = loads(js(
                 "JSON.stringify((function(){"
                 "var w=document.getElementById('geo-edit');"
