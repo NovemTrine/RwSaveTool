@@ -54,6 +54,10 @@ const showGrid = ref(true)
 let svgEl = null
 let W = 0
 let H = 0
+/* 缩放基准（V1.41.1）：`data-zw/zh` = 自排布局的外接框。与 MapStage 同一口径——
+   百分比的分母不再跟着"选中哪个候选"变，同一 40× 下房间大小恒定。 */
+let ZW = 0
+let ZH = 0
 let baseW = 0
 let vb = { x: 0, y: 0, w: 1, h: 1 }
 let pan = null
@@ -167,6 +171,15 @@ const hintText = computed(() => {
 function stageSize() {
   const b = stage.value ? stage.value.getBoundingClientRect() : { width: 1, height: 1 }
   return { w: Math.max(1, b.width), h: Math.max(1, b.height) }
+}
+
+/* "基准布局铺满窗口"时的视口宽度：百分比的分母。 */
+function refBaseW() {
+  const s = stageSize()
+  const rw = ZW || W
+  const rh = ZH || H
+  if (!rw || !rh) return 0
+  return s.w / Math.min(s.w / rw, s.h / rh)
 }
 
 function layoutPerScreen() {
@@ -513,7 +526,7 @@ function fit() {
   const k = Math.min(s.w / W, s.h / H)
   const w = s.w / k
   const h = s.h / k
-  baseW = w
+  baseW = refBaseW() || w
   vb = { x: (W - w) / 2, y: (H - h) / 2, w, h }
   applyVB()
 }
@@ -611,13 +624,17 @@ function adoptSvg(keep) {
   dragPos = new Map()
   W = ed.w || Number(el.getAttribute('data-w')) || 1
   H = ed.h || Number(el.getAttribute('data-h')) || 1
+  ZW = Number(el.getAttribute('data-zw')) || W
+  ZH = Number(el.getAttribute('data-zh')) || H
   roomEls = new Map()
   const nodes = el.querySelectorAll('.rm[data-room]')
   for (let i = 0; i < nodes.length; i++) {
     roomEls.set(String(nodes[i].getAttribute('data-room') || '').toUpperCase(), nodes[i])
   }
-  if (keep && baseW) applyVB()
-  else fit()
+  if (keep && baseW) {
+    baseW = refBaseW() || baseW      // 只更新百分比的分母，视口保持不动
+    applyVB()
+  } else fit()
   /* 换了一张新 SVG：覆盖层与索引都跟着重建（旧 DOM 已随 v-html 消失）。
      `paintMarks()` **必须**在 `buildItemIndex()` 之后 —— 它给文字打选中/淡出标记，
      而换图之后 `itemEls` 里还指着上一张 DOM 的节点（改它们的 class 没有任何效果）。 */

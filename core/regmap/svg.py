@@ -730,6 +730,17 @@ def build_svg(layout, width=2400, pad=14, colors=None, labels=False, frames=Fals
     w = int(round(width))
     h = int(round((y1 - y0) * s + pad * 2))
 
+    # 缩放基准（V1.41.1）：`stats["zoom_ref"]` 是**自排布局**的外接框（布局单位）。
+    # 前端的百分比 = `baseW / vb.w`，baseW 来自"适应窗口"，图一变宽同一百分比下房间就显小
+    # （换到作者图后宽中位 ×1.28）。带上 `data-zw/h`，前端拿它当基准，几何一点不动。
+    # 没有这个字段（zq / legacy / 老缓存）就退回 `data-w/h`，行为与以前逐字一致。
+    zr = (layout.get("stats") or {}).get("zoom_ref") or []
+    if len(zr) >= 2 and float(zr[0]) > 0 and float(zr[1]) > 0:
+        zw = int(round(float(zr[0]) * s + pad * 2))
+        zh = int(round(float(zr[1]) * s + pad * 2))
+    else:
+        zw, zh = w, h
+
     # ---- 文本框 / 子区域地名（P3）----
     # 落点在这里就算完（CSS 也要用：用了内置字体就得把 `@font-face` 写进 `<style>`）。
     # 坐标全在布局单位里算（`items.place` 内部），只在这一步换成像素。
@@ -774,7 +785,8 @@ def build_svg(layout, width=2400, pad=14, colors=None, labels=False, frames=Fals
     out = ['<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
            'viewBox="0 0 %d %d" '
            'width="100%%" height="100%%" preserveAspectRatio="xMidYMid meet" '
-           'class="regmap-svg" data-w="%d" data-h="%d">' % (w, h, w, h)]
+           'class="regmap-svg" data-w="%d" data-h="%d" data-zw="%d" data-zh="%d">'
+           % (w, h, w, h, zw, zh)]
     if css:
         # 颜色一律走 CSS 变量 `--rg-*`，默认值写在 var() 的兜底里：
         #   · 页面改色 = 在容器上 setProperty，不用重新算/重新传 SVG（0.4–1.4 MB 不是小数）；

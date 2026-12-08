@@ -2,7 +2,7 @@
 # 程序内版本号另有一处：core/__init__.py 的 __version__，两者必须一致。
 # 本文件随源码一起归档，用于标记「这份代码是哪个版本」。
 
-version = 1.5.0
-name = 区域地图人工编辑
-date = 2026-12-06
+version = 1.5.1
+name = 游戏原图排布
+date = 2026-12-08
 channel = stable

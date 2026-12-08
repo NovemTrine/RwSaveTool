@@ -45,6 +45,7 @@ cs.build_rooms = _patched
 
 BASE = [("zq", {"engine": "zq"}), ("exp", {"engine": "exp"})]
 EXTRA = [("exp 单起点", {"engine": "exp", "exp_multi": 0}),
+         ("exp 无表门", {"engine": "exp", "exp_map_doors": 0}),
          ("exp 大门外圈", {"engine": "exp", "exp_gate_out": 1}),
          ("exp 弹簧归一", {"engine": "exp", "exp_spring": 1})]
 

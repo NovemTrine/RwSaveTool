@@ -101,13 +101,19 @@ class Room(object):
     __slots__ = ("name", "w", "h", "exits", "cameras", "cells", "objs",
                  "sub", "map_rect", "world", "order", "kind", "path",
                  "variant_of", "is_variant", "is_gate", "eff", "tags",
-                 "structural")
+                 "structural", "exit_dc", "exit_side")
 
     def __init__(self, name, w, h):
         self.name = name
         self.w = w
         self.h = h
         self.exits = []          # [(x, y, to)]
+        # 连接表门格（P1）：{(出口 x, 出口 y): ((门格 x, 门格 y), "valid"|"hint")}
+        # 与 `exits` 同坐标系（y 向下）；`valid` 才允许当判边依据（见 doorrule.evidence）。
+        self.exit_dc = {}
+        # 连接表判出的**侧向**（P2，只有 exp 会填）：{(出口 x, 出口 y): "L"|"R"|"U"|"D"}
+        # 与 `exit_dc` 配套：门格给"沿墙位置"，这里给"哪面墙"，两者一起才够判边。
+        self.exit_side = {}
         self.cameras = []        # [(x, y)]，房间格坐标
         self.cells = ""          # 行优先，长度 w*h，一格一个 hex：0 空 / 1 实心 / 2..15 斜面
         self.objs = None         # {(x,y): (对象编号…)}，按需解析（见 room_objects）
@@ -682,6 +688,7 @@ def load_region(region_json, index_json=None, campaign=None, parser=None,
     rooms = []
     missing_file = []
     world_tags = _layer_world_tags(layers)
+    dc_map = _exit_dc_map(layers) if layers else {}
     for name in sorted(keep):
         _order, raw = merged[name]
         src_name = replaced.get(name, name)
@@ -715,6 +722,7 @@ def load_region(region_json, index_json=None, campaign=None, parser=None,
         room.variant_of = variant_of.get(src_name) if src_name != name else None
         room.is_variant = src_name != name
         room.exits = _merge_exits(src_name, src_raw, name, raw, keep)
+        room.exit_dc = dc_map.get(name) or dc_map.get(src_name) or {}
         # 标签按**基名**取世界文件里的那一行（变体件 `UW_A04RIV` 在世界文件里通常不单列）
         room.tags = _room_tags(raw, world_tags) if raw else _room_tags(
             {"name": name}, world_tags)
@@ -1198,6 +1206,47 @@ def _merge_exits(src_name, src_raw, name, base_raw, keep):
             continue
         seen.add((x, y, to))
         out.append((x, y, to))
+    return out
+
+
+def _exit_dc_of(raw):
+    """单层记录里的连接表门格 → `{(出口x, 出口y): ((门格x, 门格y), 状态)}`。
+
+    键用**出口格**而不是目标房名：同一对房间之间可以有两个出口，用目标名做键会互相覆盖。
+    没有 `dc` 的旧数据返回 `{}` —— 调用方必须能降级，这正是"逐边生效"的前提。
+    """
+    out: dict[tuple[int, int], tuple[tuple[int, int], str]] = {}
+    for e in (raw or {}).get("exits") or []:
+        if not isinstance(e, dict):
+            continue
+        dc = e.get("dc")
+        if not (isinstance(dc, (list, tuple)) and len(dc) == 2):
+            continue
+        try:
+            key = (int(e.get("x")), int(e.get("y")))
+            cell = (int(dc[0]), int(dc[1]))
+        except (TypeError, ValueError):
+            continue
+        out[key] = (cell, str(e.get("dcState") or "hint"))
+    return out
+
+
+def _exit_dc_map(layers):
+    """所有**生效层**里，每间房的连接表门格（后层覆盖前层）。
+
+    为什么不是只看"胜出的那一层"：模组常常只改几个字段就算覆盖（`coral.caves` 给
+    `GW_B08` 重写了 `exits`，却没写 `dc`），胜出层会把基层的门格顶掉。
+    `dc` 是纯增量信息（表里同一行，写到哪层都一样），跨层合并比"跟着胜出层"更稳。
+    """
+    out: dict[str, dict] = {}
+    for layer in layers:
+        for room in layer.get("rooms") or []:
+            name = str(room.get("name") or "").upper()
+            if not name:
+                continue
+            got = _exit_dc_of(room)
+            if got:
+                out.setdefault(name, {}).update(got)
     return out
 
 

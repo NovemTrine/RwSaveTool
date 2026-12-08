@@ -37,6 +37,12 @@ const pctText = ref('100%')
 let svgEl = null
 let W = 0
 let H = 0
+/* 缩放基准（V1.41.1）：`data-zw/zh` = **自排布局**的外接框。
+   百分比是 `baseW / vb.w`，而 baseW 来自"适应窗口"——图一变宽，同一个 40× 下
+   每单位占的像素就变少（换到作者图后外接框宽中位 ×1.28，FR 1.64 倍），房间看着就小了。
+   有了基准就与"选中哪个候选"解耦：老图（zq / legacy）没有这对属性，退回 W/H，行为不变。 */
+let ZW = 0
+let ZH = 0
 let baseW = 0
 let vb = { x: 0, y: 0, w: 1, h: 1 }
 let drag = null
@@ -46,6 +52,15 @@ let focusTimer = 0
 function stageSize() {
   const b = stage.value ? stage.value.getBoundingClientRect() : { width: 1, height: 1 }
   return { w: Math.max(1, b.width), h: Math.max(1, b.height) }
+}
+
+/* "基准布局铺满窗口"时的视口宽度：百分比的分母。 */
+function refBaseW() {
+  const s = stageSize()
+  const rw = ZW || W
+  const rh = ZH || H
+  if (!rw || !rh) return 0
+  return s.w / Math.min(s.w / rw, s.h / rh)
 }
 
 function applyVB() {
@@ -70,7 +85,7 @@ function fit() {
   const k = Math.min(s.w / W, s.h / H)
   const w = s.w / k
   const h = s.h / k
-  baseW = w
+  baseW = refBaseW() || w
   vb = { x: (W - w) / 2, y: (H - h) / 2, w, h }
   applyVB()
 }
@@ -138,8 +153,12 @@ function adoptSvg(keep) {
   svgEl = el
   W = props.w || Number(el.getAttribute('data-w')) || 1
   H = props.h || Number(el.getAttribute('data-h')) || 1
-  if (keep && baseW) applyVB()
-  else fit()
+  ZW = Number(el.getAttribute('data-zw')) || W
+  ZH = Number(el.getAttribute('data-zh')) || H
+  if (keep && baseW) {
+    baseW = refBaseW() || baseW      // 只更新百分比的分母，视口保持不动
+    applyVB()
+  } else fit()
   paintMarks()
   map.applyBgDom(el)
   emit('ready')

@@ -104,7 +104,7 @@ defineExpose({ applyCurve, applyAnno, refreshPanel })
         <select id="gc-engine" :value="engine || 'legacy'" @change="onEngine">
           <option value="legacy">legacy（贴合）</option>
           <option value="zq">zq（门对齐+松弛）</option>
-          <option value="exp">exp（实验·局部搜索）</option>
+          <option value="exp">exp（游戏原图）</option>
         </select>
       </label>
       <div class="gc-hint">颜色 / 连线粗细 / 背景取色在「编辑地图 → 颜色和连线」</div>

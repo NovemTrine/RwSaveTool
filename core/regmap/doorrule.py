@@ -185,6 +185,16 @@ def declared_side(room, x, y, tol, flip=True):
     return side, order[0][1]
 
 
+# ---------------------------------------------------------------- 证据 5：连接表
+#
+# 只取**侧向**，不取沿墙位置：表里的 `u/v` 是门洞起始格，离墙常有 5–20 格
+# （本机 707 个样本，最近墙距离 p90 > 12），拿它算 `t` 会比出口格更歪——
+# 实测 FR：表侧+表t 78.2%，表侧+几何t 80.9%。所以分工是：
+#   侧向 ← 两端四假设（`engine_exp._plan_door_sides`，唯一能同时用上 u、v 和两边尺寸的地方）
+#   沿墙位置 ← 原来的出口格（`exit_t`，它本来就贴着墙）
+# 侧向从 77.1% 提到 80.9%，见 V1.40 §4.2。
+
+
 # ---------------------------------------------------------------- 证据 3/4：摄像机
 
 def _nearest_camera(room, x, y):
@@ -277,6 +287,16 @@ def evidence(room, ex, opts=None):
         "edge": declared_side(room, x, y, tol, flip),
         "camera": camera_side(room, x, y, flip),
     }
+    # 第 5 条证据：连接表门格（P2）。**默认关**，只有 `use_map_doors` 打开才进链——
+    # 这样 `engine=zq` 的主路径逐字节不变，而 `exp` 可以自己开着做 A/B。
+    # 侧向由 `engine_exp._plan_door_sides()` 事先按「两端四假设」算好，写在
+    # `room.exit_side[(x, y)]` 上；这里只负责把它接进证据链、并用门格算沿墙位置。
+    if o.get("use_map_doors"):
+        rec = (getattr(room, "exit_dc", None) or {}).get((x, y))
+        if rec and rec[1] == "valid":
+            side_m = (getattr(room, "exit_side", None) or {}).get((x, y))
+            if side_m:
+                chain["map"] = (side_m, 1.0)
     orders = {
         "auto": ("channel", "effective", "edge", "camera"),
         "channel": ("channel", "effective", "edge", "camera"),
@@ -284,6 +304,8 @@ def evidence(room, ex, opts=None):
         "edge": ("edge", "camera"),
         "camera": ("camera",),
     }.get(mode, ("channel", "effective", "edge", "camera"))
+    if "map" in chain:
+        orders = ("map",) + orders
 
     side = src = None
     conf = 0.0

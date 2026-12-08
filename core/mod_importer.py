@@ -863,6 +863,223 @@ def _trim_padding(slots: list, marks_len: int) -> list:
     return list(slots[:end])
 
 
+# --------------------------------------------------------------------------
+# 连接表门格（P1）：`map_<reg>.txt` 的 `Connection:` 行
+#
+# 为什么值得读：这行自带**两端门格坐标**，等于把「门在哪面墙、门在墙的哪个位置」
+# 直接给了我们；而 `exits[]` 里的 `(x, y)` 是**通道口格**，离墙常常还有几格，
+# 判侧要靠猜（`doorrule`）。模组大区尤其明显：FR 的 Far Shore 只对 67%。
+#
+# 存法：挂在 `exits[]` 上，只加两个**可选键**，读侧不认识就忽略：
+#     "dc": [x, y]        表里的门格，已翻成「y 向下」的本项目坐标系（h-1-y）
+#     "dcState": "valid"  两端成对、且都没出房间框；否则 "hint"（只用于排序）
+# 不写新字段到房间顶层，也不动 `connections` 的顺序 —— zq 读到也不会看，输出不变。
+# --------------------------------------------------------------------------
+
+DOOR_ROW_FIELDS = 8
+_dim_cache: dict[tuple, tuple[int, int] | None] = {}
+
+
+def parse_map_connections(text: str) -> tuple[list[tuple], int]:
+    """`map_<reg>.txt` → `[(a, b, ux, uy, vx, vy)]`（全大写房间名）＋坏行数。
+
+    只认 `Connection:` 开头、逗号切出来正好 8 段的行（游戏同款校验：
+    段数不对就整行丢弃，不猜）。`DISCONNECTED` 一类的占位不会出现——
+    那是在 `world_*.txt` 的 ROOMS 段里，两者别混。
+    """
+    rows: list[tuple] = []
+    bad = 0
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line.lower().startswith("connection"):
+            continue
+        payload = line.partition(":")[2]
+        parts = [p.strip() for p in payload.split(",")]
+        if len(parts) != DOOR_ROW_FIELDS:
+            bad += 1
+            continue
+        try:
+            rows.append((
+                parts[0].upper(), parts[1].upper(),
+                int(float(parts[2])), int(float(parts[3])),
+                int(float(parts[4])), int(float(parts[5])),
+            ))
+        except ValueError:
+            bad += 1
+    return rows, bad
+
+
+def _layer_map_files(region: dict, dirs: list[str] | None) -> list[str]:
+    """该层要读的 `map_*.txt`（排除 `map_image_*`）。
+
+    优先用 `source.files`（导入时记下的真实路径，回填脚本也走这条）；
+    没有记录（老数据）再从目录里现扫一遍。
+    """
+    out: list[str] = []
+    src = region.get("source") or {}
+    for item in src.get("files") or []:
+        name = str(item.get("name") or "")
+        low = name.lower()
+        if not low.startswith("map_") or low.startswith("map_image_"):
+            continue
+        path = os.path.join(str(item.get("dir") or ""), name)
+        if path not in out:
+            out.append(path)
+    if out or not dirs:
+        return out
+    for directory in dirs:
+        try:
+            names = sorted(os.listdir(directory))
+        except OSError:
+            continue
+        for name in names:
+            low = name.lower()
+            if not low.startswith("map_") or low.startswith("map_image_") or not low.endswith(".txt"):
+                continue
+            path = os.path.join(directory, name)
+            if path not in out:
+                out.append(path)
+    return out
+
+
+def _room_dims(dirs: list[str] | None, name: str) -> tuple[int, int] | None:
+    """房间**声明尺寸**（房间文件头 `W*H|…`）。取不到返回 None。
+
+    用声明尺寸而不是 `map` 矩形：连接表里的门格是作者按声明尺寸写的，
+    模组的 `map_image` 矩形可能被裁过，拿它算 `h-1-y` 会整体错位。
+    """
+    if not dirs:
+        return None
+    key = (tuple(dirs), name.upper())
+    if key in _dim_cache:
+        return _dim_cache[key]
+    dims = None
+    fake = {
+        "layers": [
+            {"id": f"_door_{index}", "source": {"roomsDirs": [directory]}}
+            for index, directory in enumerate(dirs)
+        ]
+    }
+    for path in room_geo.candidates(fake, name):
+        if not os.path.isfile(path):
+            continue
+        try:
+            data = room_geo.load(path)
+        except Exception:  # noqa: BLE001 - 坏文件只影响这一间
+            break
+        try:
+            w, h = int(data.get("w") or 0), int(data.get("h") or 0)
+        except (TypeError, ValueError):
+            w = h = 0
+        dims = (w, h) if w > 0 and h > 0 else None
+        break
+    _dim_cache[key] = dims
+    return dims
+
+
+def attach_map_doors(regions: list[dict], dirs_list: list[list[str]] | None = None) -> dict:
+    """把连接表的门格挂到 `exits[]` 上（原地写，**只加可选键**）。
+
+    为什么按**区域**分组、不按层
+    ----------------------------
+    同一个区在 `region_data` 里是多层的（原版 + 若干模组补丁），而 `exits[]` 也分层的。
+    `GW` 就是反例：`moreslugcats` 层有 103 间房，却只有 51 间算出了出口 ——
+    如果只在"有 map 文件的层"上挂，落盘的 `dc` 会挂在最终不被采用的那一层上。
+    所以分组后：**行**按层序取并集（后到覆盖先到），**写**给所有层里同名房间的对应出口，
+    哪一层最终胜出都带着 `dc`。
+
+    成对性
+    ------
+    `(a,b)` 与 `(b,a)` 必须来自**同一行**：只有两端都找得到出口、且两个门格都在各自
+    房间框内，才标 `valid`；否则标 `hint`（谁有就挂谁，只配拿去排序，不用于定侧）。
+    """
+    stats = {"rows": 0, "badRows": 0, "pairs": 0, "valid": 0, "hint": 0,
+             "noExit": 0, "conflict": 0, "layers": 0}
+    if dirs_list is None:
+        dirs_list = [None] * len(regions)
+
+    groups: dict[str, list[tuple]] = {}
+    for index, (region, dirs) in enumerate(zip(regions, dirs_list)):
+        code = str(region.get("code") or "").upper() or f"__anon{index}"
+        groups.setdefault(code, []).append((region, dirs))
+
+    for _code, items in groups.items():
+        # ---- 1) 行：层序合并，后到覆盖先到
+        rows: dict[tuple, tuple[int, int, int, int]] = {}
+        layer_with_map = 0
+        for region, dirs in items:
+            files = [fp for fp in _layer_map_files(region, dirs) if os.path.isfile(fp)]
+            if not files:
+                continue
+            layer_with_map += 1
+            for path in files:
+                try:
+                    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                        got, bad = parse_map_connections(fh.read())
+                except OSError:
+                    continue
+                stats["rows"] += len(got)
+                stats["badRows"] += bad
+                for a, b, ux, uy, vx, vy in got:
+                    key = (a, b) if a <= b else (b, a)
+                    pair = (ux, uy, vx, vy)
+                    old = rows.get(key)
+                    if old is not None and old != pair:
+                        stats["conflict"] += 1
+                    rows[key] = pair
+        stats["layers"] += layer_with_map
+        if not rows:
+            continue
+
+        # ---- 2) 房间索引：同名房间可能出现在多个层，全都要写
+        rooms_at: dict[str, list[dict]] = {}
+        dims: dict[str, tuple[int, int] | None] = {}
+        for region, dirs in items:
+            for room in region.get("rooms") or []:
+                name = str(room.get("name") or "").upper()
+                if not name:
+                    continue
+                rooms_at.setdefault(name, []).append(room)
+                if name not in dims:
+                    dims[name] = _room_dims(dirs, name)
+
+        # ---- 3) 落盘
+        for (a, b), (ux, uy, vx, vy) in rows.items():
+            if a not in rooms_at or b not in rooms_at:
+                continue
+            stats["pairs"] += 1
+            da, db = dims.get(a), dims.get(b)
+
+            def _has_exit(name: str, target: str) -> bool:
+                for room in rooms_at.get(name) or []:
+                    for ex in room.get("exits") or []:
+                        if str(ex.get("to") or "").upper() == target:
+                            return True
+                return False
+
+            has_a, has_b = _has_exit(a, b), _has_exit(b, a)
+            if not has_a and not has_b:
+                stats["noExit"] += 1
+                continue
+            in_box = bool(da and db
+                          and 0 <= ux < da[0] and 0 <= uy < da[1]
+                          and 0 <= vx < db[0] and 0 <= vy < db[1])
+            state = "valid" if (in_box and has_a and has_b) else "hint"
+            stats["valid" if state == "valid" else "hint"] += 1
+
+            for name, target, (cx, cy), dim in ((a, b, (ux, uy), da), (b, a, (vx, vy), db)):
+                height = dim[1] if dim else 0
+                cell = [cx, height - 1 - cy] if height else [cx, cy]
+                for room in rooms_at.get(name) or []:
+                    for ex in room.get("exits") or []:
+                        if str(ex.get("to") or "").upper() != target:
+                            continue
+                        ex["dc"] = list(cell)
+                        ex["dcState"] = state
+
+    return stats
+
+
 def attach_exits(regions: list[dict], dirs_list: list[list[str]]) -> dict:
     """给每个房间算 `exits[]`（出口编号 + 通向哪间房），原地写入。
 
@@ -1115,6 +1332,9 @@ def import_mod(
     report("整理结果", 95, f"{len(regions)} 个区域")
     # 出口编号：必须在所有区域收集完之后做（门房间要跨区域合并槽位）
     exit_stats = attach_exits(regions, region_dirs)
+    # 连接表门格（P1）：把 `map_*.txt` 的 `Connection:` 挂到 exits[] 上（只加可选键）。
+    # 必须在 sort 之前做 —— 它和 exit_stats 一样依赖 regions 与 region_dirs 的**同序**。
+    door_stats = attach_map_doors(regions, region_dirs)
     # **不在这里换算条件改写的落点**：一次导入只看得到一个模组的房间，而改写引用的房间
     # 常常住在别的层（`Saint : GW_PA01 : 1 : GATE_GW_FR` 的 GW_PA01 就不在本层）。
     # 落点统一在 `region_store` 把该区域**所有层拼齐之后**算（见 `resolve_links_in_layers`）。
@@ -1134,6 +1354,7 @@ def import_mod(
         "warnings": warnings,
         "multi": info["kind"] == "multi",
         "exitStats": exit_stats,
+        "mapDoors": door_stats,
         "conditionalLinks": link_stats,
         "gateKarma": {"gates": len(locks), "rooms": karma_stats},
     }

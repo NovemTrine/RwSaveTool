@@ -35,7 +35,8 @@ def _run_engine(rooms, p):
     """
     engine = str(p.get("engine") or "legacy").lower()
     if engine == "exp":
-        # 实验引擎（V1.32 §5）：随时可删。它自己也可能退回 zq，这里只兜「它整个崩了」。
+        # 游戏原图引擎（界面上叫「游戏原图」）：以作者图为主候选，仍保持「可整段摘掉」。
+        # 它自己也可能退回 zq，这里只兜「它整个崩了」。
         try:
             return engine_exp.build(rooms, p)
         except Exception as exc:                   # noqa: BLE001 - 兜底
@@ -127,6 +128,9 @@ def build_rooms(rooms, opts=None, region=None, code="", prepare=True):
     """
     p = config.defaults()
     p.update(opts or {})
+    # 引擎里有些分支需要知道自己在排哪个区（`exp` 的 Sunset 缓存导入要按区找文件）。
+    # 用下划线前缀：不写进参数表、不被持久化，zq / legacy 也不会读它。
+    p["_code"] = (code or "").upper()
     result = _run_engine(rooms, p)
     return _finish(result, region or {}, p, code, prepare)
 
@@ -139,6 +143,7 @@ def build_region_layout(region_json, code=None, opts=None, prepare=True,
     if campaign and not p.get("campaign"):
         p["campaign"] = campaign
     camp = p.get("campaign") or None
+    p["_code"] = (code or "").upper()
     region = model.load_region(region_json, index_json, campaign=camp)
     result = _run_engine(region["rooms"], p)
     return _finish(result, region, p, code, prepare)

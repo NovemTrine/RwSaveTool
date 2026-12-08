@@ -1,0 +1,727 @@
+{
+ "engine": "zq",
+ "generated": "2026-12-07T21:54:05",
+ "regions": {
+  "55": {
+   "fallback": "",
+   "hash": "1090423d1e0207eb31dffc618d5f40c22e3f6d6e47afc7c2957cb4cfff998ed6",
+   "overlaps": 0,
+   "rooms": 55
+  },
+  "AB": {
+   "fallback": "",
+   "hash": "54114ecfb5cf8dbaf4ec02ebbca07114d92e1f7c7693d6e81b52237155ea0ca0",
+   "overlaps": 0,
+   "rooms": 73
+  },
+  "BI": {
+   "fallback": "",
+   "hash": "3148b80307dd1e1a0ca6a566fae95cdc54f8dceb527b584667d526bb8eaa55ea",
+   "overlaps": 0,
+   "rooms": 71
+  },
+  "BL": {
+   "fallback": "",
+   "hash": "c57ea45049ad277d498f37ebca3710639eb738da3d268d5a49af136a092b9f58",
+   "overlaps": 0,
+   "rooms": 5
+  },
+  "BUFF": {
+   "fallback": "",
+   "hash": "13b51df51a6ab552343ea69ede424b1a36320dc9e0dc4d152767750b1dfe9d7a",
+   "overlaps": 0,
+   "rooms": 1
+  },
+  "CC": {
+   "fallback": "",
+   "hash": "aee9881ab3b02dd1769dd3630160dfe7e99edfc6f59d656249593d427778b1c5",
+   "overlaps": 0,
+   "rooms": 54
+  },
+  "CL": {
+   "fallback": "",
+   "hash": "18ae7da91ce71a1c29d2ebdefa289f47bb22b7ff93de0e25b807f28039f3c6e5",
+   "overlaps": 0,
+   "rooms": 134
+  },
+  "CS": {
+   "fallback": "",
+   "hash": "a925bb291fbf080402db9d45f8eee16dec0ff8d04b0f7fe56772e2df3180f1bb",
+   "overlaps": 0,
+   "rooms": 1
+  },
+  "CW": {
+   "fallback": "",
+   "hash": "07ed988517e9c299417b8973a2aebf1960e9c72ae5912b2049631cbc93a4c675",
+   "overlaps": 0,
+   "rooms": 109
+  },
+  "DC": {
+   "fallback": "",
+   "hash": "8f369fd42980a1cf1490f1f7f2d181119afec368a1aa3a468378f3672b835a09",
+   "overlaps": 0,
+   "rooms": 53
+  },
+  "DM": {
+   "fallback": "",
+   "hash": "058cb60e875b4f80f1947cb1d564e5491fd06c7b279769c9a978b8186e84401c",
+   "overlaps": 0,
+   "rooms": 100
+  },
+  "DMD": {
+   "fallback": "",
+   "hash": "69ed144aa76596fccd46a492767201794d9b72c75144db193a1a997a7720c5f8",
+   "overlaps": 0,
+   "rooms": 4
+  },
+  "DS": {
+   "fallback": "",
+   "hash": "8245145f6b9ab37a86765019e97cb32abf3f1e2a2b825c3219ee46a77b95bec0",
+   "overlaps": 0,
+   "rooms": 68
+  },
+  "DSL": {
+   "fallback": "",
+   "hash": "2a5bd87878aefbca6ef0121549dadf2bf0888c2db29d2300ec4ad9c156066190",
+   "overlaps": 0,
+   "rooms": 58
+  },
+  "ES": {
+   "fallback": "",
+   "hash": "8d36d91c4f5681100b297189fa0c8cfe184b36acdcdee0d3f97aac47848e96a0",
+   "overlaps": 0,
+   "rooms": 13
+  },
+  "EU": {
+   "fallback": "",
+   "hash": "7a3783194ad449c2ee6a1d99dc98c7a2c621da75ed4d1ad689ee78e90aa38e4d",
+   "overlaps": 0,
+   "rooms": 81
+  },
+  "FO": {
+   "fallback": "",
+   "hash": "f2157e6ac4ec0f25ae50749ec9814893a394d380f6fde3ed3547eb27fe725c7c",
+   "overlaps": 0,
+   "rooms": 142
+  },
+  "FR": {
+   "fallback": "",
+   "hash": "177d5d95f027577f8e2b5b7d36112abb8738dbf6e40567a550a081b444bfdd87",
+   "overlaps": 0,
+   "rooms": 178
+  },
+  "FS": {
+   "fallback": "",
+   "hash": "f42143a0c3047f2d2bc2c51c2d4822a16daa8f6106e9d7678814d9ccfe848ccd",
+   "overlaps": 0,
+   "rooms": 115
+  },
+  "FT": {
+   "fallback": "",
+   "hash": "e058a4004f03f0462fe86bd4c193b2bbb60783a63dcb55f2b70d4da87859509f",
+   "overlaps": 0,
+   "rooms": 183
+  },
+  "FW": {
+   "fallback": "",
+   "hash": "6542d6129ecaef03432e9aab5cfa14ecd5f3e90209564d13116dc3b08950a58e",
+   "overlaps": 0,
+   "rooms": 43
+  },
+  "GH": {
+   "fallback": "",
+   "hash": "c23b6762fdc43078721e50f5ced9165935011d910f7327a011a6e4cde58cf1b0",
+   "overlaps": 0,
+   "rooms": 58
+  },
+  "GR": {
+   "fallback": "",
+   "hash": "cc16f96deb4940fb61d1e509728d592cb03234aac18d36882ec083e6d28d6443",
+   "overlaps": 0,
+   "rooms": 1
+  },
+  "GS": {
+   "fallback": "",
+   "hash": "5a95439d6e27e4b835010357d0c813c46430f1262f92898a3a8b69c05a4894af",
+   "overlaps": 0,
+   "rooms": 104
+  },
+  "GU": {
+   "fallback": "",
+   "hash": "a2ce3d1e104257ee659511c4813183c021c52a8d601ca2be4745915ba1246785",
+   "overlaps": 0,
+   "rooms": 80
+  },
+  "GW": {
+   "fallback": "",
+   "hash": "57aba36af3587fbad30867c0e7c678d3c490b2603df21a377349ff0b7dcd6862",
+   "overlaps": 0,
+   "rooms": 135
+  },
+  "HC": {
+   "fallback": "",
+   "hash": "85656475658d86b9e956b4fefb64129465c2bfcfd7d5ffb577af171a408e73c0",
+   "overlaps": 0,
+   "rooms": 69
+  },
+  "HG": {
+   "fallback": "",
+   "hash": "035c4a913ff541251c355be146225c95c3a9ffcb931d3ab7058d2c40059d8fed",
+   "overlaps": 0,
+   "rooms": 37
+  },
+  "HH": {
+   "fallback": "",
+   "hash": "149b2b754b4a55a182d06dd7db9fef81026489be40aaa710138182d72d70e2d2",
+   "overlaps": 0,
+   "rooms": 78
+  },
+  "HI": {
+   "fallback": "",
+   "hash": "d8fcda721dfebcd51e8819ff16567d08397c85c8222a4f7f5aff7889dac406b7",
+   "overlaps": 0,
+   "rooms": 80
+  },
+  "HR": {
+   "fallback": "",
+   "hash": "acfa7357a17d806c0c1aa976b541e5dcf11b0cfc4586e13cb24b4cb888b69c1f",
+   "overlaps": 0,
+   "rooms": 84
+  },
+  "IN": {
+   "fallback": "",
+   "hash": "f1e755101261ee075cfbd3597cab0e5705e5163fb7d6a2d7dccd685617bc05df",
+   "overlaps": 0,
+   "rooms": 2
+  },
+  "IS": {
+   "fallback": "",
+   "hash": "d36ce301406a961467f64bde5b778d75067de8dee590ca32ba23fd5a0e1b03e6",
+   "overlaps": 0,
+   "rooms": 60
+  },
+  "KF": {
+   "fallback": "",
+   "hash": "a9f508d5b0b0e8815818f8de0527b87674578e2e53f30a23c3ed14e2282eb30b",
+   "overlaps": 0,
+   "rooms": 82
+  },
+  "LB": {
+   "fallback": "",
+   "hash": "5c49600a7cd31e86da1cff786d56fb81b0f4fe0ad7e4da204a5601f49f590414",
+   "overlaps": 0,
+   "rooms": 43
+  },
+  "LC": {
+   "fallback": "",
+   "hash": "b3342c650c33e9c5b82fcf1d554374b3b0618e6be8911b49c9ef4cbf2229806c",
+   "overlaps": 0,
+   "rooms": 91
+  },
+  "LF": {
+   "fallback": "",
+   "hash": "d257354eabbb4c6c08458cc63a9cfb372d1c0079ca2e44143992800fe523df81",
+   "overlaps": 0,
+   "rooms": 67
+  },
+  "LH": {
+   "fallback": "",
+   "hash": "50183d412181ef982debd4023ff7927f17473c775eed95bc144945acb3dc7766",
+   "overlaps": 0,
+   "rooms": 19
+  },
+  "LM": {
+   "fallback": "",
+   "hash": "232c300a6cab3333f8a9635f51dd5ca13ce245625cf5efd153c3412074b1c27c",
+   "overlaps": 0,
+   "rooms": 100
+  },
+  "LW": {
+   "fallback": "",
+   "hash": "1f85967be05555fc1a3821ba4548c59eeb6f9ab0aa7705a7aee53b55beee9de6",
+   "overlaps": 0,
+   "rooms": 97
+  },
+  "MD": {
+   "fallback": "",
+   "hash": "46df8e98e7a1b5bd39b276d1c7377d5e76d123037004b124b5af85413f3fdd17",
+   "overlaps": 0,
+   "rooms": 62
+  },
+  "MF": {
+   "fallback": "",
+   "hash": "3091f0743e230010c2e6c3c9c1189b63d08d5c534ec7cd295cbdf6db2a4360dc",
+   "overlaps": 0,
+   "rooms": 67
+  },
+  "ML": {
+   "fallback": "",
+   "hash": "a37bf16d0de22c0049c00aea1b9734d5b655f60a82123e41e024e6651249222c",
+   "overlaps": 0,
+   "rooms": 149
+  },
+  "MS": {
+   "fallback": "",
+   "hash": "6091813a2a6747832f26d30543f97d18ba4d403f77f11caaff5bdd84bd2d88df",
+   "overlaps": 0,
+   "rooms": 145
+  },
+  "MW": {
+   "fallback": "",
+   "hash": "cb5ad41f1382f142af211b243c72b009350c05996bac0f422ed2d64447e245a3",
+   "overlaps": 0,
+   "rooms": 56
+  },
+  "NF": {
+   "fallback": "",
+   "hash": "a551b39891193389563e911f7fb46b53856f7f82bdde068b35b2d66f79769d6a",
+   "overlaps": 0,
+   "rooms": 28
+  },
+  "NLA": {
+   "fallback": "",
+   "hash": "30ba41640dd94d2ba774dc8c4ccad6a9270440100b73dfe049fe369b02662a36",
+   "overlaps": 0,
+   "rooms": 10
+  },
+  "NP": {
+   "fallback": "",
+   "hash": "c29f7bf3cd524cb2a4c20ff858c9975916fe30f734e281459fae2739a2e8160e",
+   "overlaps": 0,
+   "rooms": 75
+  },
+  "O7": {
+   "fallback": "",
+   "hash": "637586eb2149a7f1fe980f093dc17dc011a714b1b7765439641987d2f8e6f893",
+   "overlaps": 0,
+   "rooms": 115
+  },
+  "OE": {
+   "fallback": "",
+   "hash": "420699523a487cec39ca9bdd92b80d1e1c5819c277fd6e1d1bb0eaea5ceb2464",
+   "overlaps": 0,
+   "rooms": 103
+  },
+  "OL": {
+   "fallback": "",
+   "hash": "f98827bbe25cc5849adef43169e47f022d4defcd7a86d9d2b20c9e5b4f4ba437",
+   "overlaps": 0,
+   "rooms": 101
+  },
+  "OZ": {
+   "fallback": "",
+   "hash": "8beb7a554e440e148bb3d3a1d107dc2a0c5ae26ac804b0db869bec6de0d7ec04",
+   "overlaps": 0,
+   "rooms": 111
+  },
+  "PA": {
+   "fallback": "",
+   "hash": "4459303339e439a23450ca3950799de184b8d4ae995656c55bc16d2fe882e957",
+   "overlaps": 0,
+   "rooms": 111
+  },
+  "PV": {
+   "fallback": "",
+   "hash": "5af606cc5e01246f6f67170e6312bb500cf128bf10261a59a29a66f7493ea5f2",
+   "overlaps": 0,
+   "rooms": 45
+  },
+  "RF": {
+   "fallback": "",
+   "hash": "be68cd0997b3d01df75359937d120e56184f9352b719b6978c23714c7873204e",
+   "overlaps": 0,
+   "rooms": 84
+  },
+  "RG": {
+   "fallback": "",
+   "hash": "16a4dfd646d5e3fe4051ae2aa8470b7b8bdca73e5ce2f40da379ad7bb9c73465",
+   "overlaps": 0,
+   "rooms": 141
+  },
+  "RGN": {
+   "fallback": "",
+   "hash": "b23052db764749cc8a35d3c8f9587ad8fbfe208217390f723f65bb4b38fc5dd8",
+   "overlaps": 0,
+   "rooms": 54
+  },
+  "RM": {
+   "fallback": "",
+   "hash": "6ef7346c9d61d36bfa1977e62406ebb06a5f1af825c50da5d1d4b6a50c01153e",
+   "overlaps": 0,
+   "rooms": 106
+  },
+  "RW2": {
+   "fallback": "",
+   "hash": "500986a7b1e8f3a37484a5226b04984f04dec80e8ea1d79450cee4ad5705aa93",
+   "overlaps": 0,
+   "rooms": 186
+  },
+  "SB": {
+   "fallback": "",
+   "hash": "803bb46c0cf513e8a0ad5e666aeaf7605b1962d469951ab4146b1a1c4c2b5ed6",
+   "overlaps": 0,
+   "rooms": 110
+  },
+  "SC": {
+   "fallback": "",
+   "hash": "8f33593d314c4f6f68f02e282dea3ad11d2e05280cf96b65a4ef2ff1c341079b",
+   "overlaps": 0,
+   "rooms": 53
+  },
+  "SD": {
+   "fallback": "",
+   "hash": "6e5c7ea5c30d0beb980135e1c656c3ea53063a0b5a3fceedd58901cb72add2e0",
+   "overlaps": 0,
+   "rooms": 125
+  },
+  "SE": {
+   "fallback": "",
+   "hash": "2ce97b3d98cd2f72609f6f157bd7c47e10efecf8085156df54405d0988bdc13f",
+   "overlaps": 0,
+   "rooms": 78
+  },
+  "SEC": {
+   "fallback": "",
+   "hash": "f863ed976530cc17c05e0d5905917dc645b4d14a406eddf0e1648c412e98c1af",
+   "overlaps": 0,
+   "rooms": 116
+  },
+  "SH": {
+   "fallback": "",
+   "hash": "4198980ec7a53bdcfeb18d339879fa1b58c143b1f1f66576584e4867932ac9d1",
+   "overlaps": 0,
+   "rooms": 102
+  },
+  "SI": {
+   "fallback": "",
+   "hash": "6cf5197f0a4e33ed066957d60b28376f04271c24bd1c829847a7b59ee4c077a9",
+   "overlaps": 0,
+   "rooms": 73
+  },
+  "SK": {
+   "fallback": "",
+   "hash": "a532ee759f62df930be674c6b8f03a16c939ef9433fc79794304fa54f40c15a5",
+   "overlaps": 0,
+   "rooms": 120
+  },
+  "SL": {
+   "fallback": "",
+   "hash": "2b56e1589b6f0b28998828e254240f0b666c69d2e9870aa53b7a8a1f60d9c1b8",
+   "overlaps": 0,
+   "rooms": 108
+  },
+  "SS": {
+   "fallback": "",
+   "hash": "8a2541220fe34d78fb31a1730c32c42fb600cf3b58c956f7772104e36f3c34c9",
+   "overlaps": 0,
+   "rooms": 86
+  },
+  "SU": {
+   "fallback": "",
+   "hash": "1e1bf0b2c66efab0a48cb2c962ff3bb749915b58b4a3e7e59cbbfd27ef6ffb75",
+   "overlaps": 0,
+   "rooms": 76
+  },
+  "T1": {
+   "fallback": "",
+   "hash": "e5fae345a410d3c0d0025046c163112d011eeb484544d7f536aa8ac101b73819",
+   "overlaps": 0,
+   "rooms": 8
+  },
+  "TL": {
+   "fallback": "",
+   "hash": "e26877e2d717970e51b00a1692a5168160a4c494b93acda172b59f52cc0b575e",
+   "overlaps": 0,
+   "rooms": 122
+  },
+  "TM": {
+   "fallback": "",
+   "hash": "aa01bb93af21e4e548639fe00022104eb9ac2d33f7fe67116aff0bbd88c59718",
+   "overlaps": 0,
+   "rooms": 117
+  },
+  "TR": {
+   "fallback": "",
+   "hash": "5fb066bdef7e83be7eb291ae587aa922882aadcbccae09f259da9168004e81da",
+   "overlaps": 0,
+   "rooms": 116
+  },
+  "TX": {
+   "fallback": "",
+   "hash": "cad868282181c87f5b6bb9e02f0e4832f848a20df4ca3ec155fafa20af2a6bff",
+   "overlaps": 0,
+   "rooms": 125
+  },
+  "UB": {
+   "fallback": "",
+   "hash": "dc30273204e5d9c6f2218befddfeb47c7ec2289f4c06a24599a33cf6b4aeb16b",
+   "overlaps": 0,
+   "rooms": 4
+  },
+  "UF": {
+   "fallback": "",
+   "hash": "0d6ac4839af56bff7b6f6beb473bff6e23980478e2af8dfd91c24e0d4c49e171",
+   "overlaps": 0,
+   "rooms": 39
+  },
+  "UG": {
+   "fallback": "",
+   "hash": "2a17282d1ed8d9975bfee4567b37409957f1444a09ada3c7d5a7d885c361a07b",
+   "overlaps": 0,
+   "rooms": 52
+  },
+  "US": {
+   "fallback": "",
+   "hash": "084b17908b30a055daea90512ed85fbf8e80c3659da4df000b59633cd5ab6fde",
+   "overlaps": 0,
+   "rooms": 108
+  },
+  "UW": {
+   "fallback": "",
+   "hash": "d6c968fdc144ab7e4f9083bd48a63214e25c67d43f6d71eb34d8e3b750004d72",
+   "overlaps": 0,
+   "rooms": 65
+  },
+  "VS": {
+   "fallback": "",
+   "hash": "b7476f1aa9dda284c04f31833cf94992d08ebbf9dd53a442e7d1600c5378ea06",
+   "overlaps": 0,
+   "rooms": 88
+  },
+  "VX": {
+   "fallback": "",
+   "hash": "36282a9a68045d6b2aa792ddb721a1d2d65931eb3ad1dc2f17487e34db604bd1",
+   "overlaps": 0,
+   "rooms": 167
+  },
+  "WAO7": {
+   "fallback": "",
+   "hash": "0b15d41b70ccfee5fe8ac09378c1296cee45c753c20e1c5ad40c213bd6cbdacb",
+   "overlaps": 0,
+   "rooms": 38
+  },
+  "WARA": {
+   "fallback": "",
+   "hash": "31caa3664e0ba8b0420ddbc4374cde16a72ad8ea9b89b10dc59d7a69674c02a7",
+   "overlaps": 0,
+   "rooms": 27
+  },
+  "WARB": {
+   "fallback": "",
+   "hash": "dcfcac6dc1700924e1520d4495e598e157b13a30afbe8b4a5597a473f4bf2adb",
+   "overlaps": 0,
+   "rooms": 47
+  },
+  "WARC": {
+   "fallback": "",
+   "hash": "a4fff6fa358d550be74ab3d943ac78ec62f6ef422af6905ceb9588b98610662e",
+   "overlaps": 0,
+   "rooms": 67
+  },
+  "WARD": {
+   "fallback": "",
+   "hash": "0c6c8fec7a9cd688e319f69599a57f4fa33b927b3da292e0b899b80824d17539",
+   "overlaps": 0,
+   "rooms": 67
+  },
+  "WARE": {
+   "fallback": "",
+   "hash": "b90dd883fc10ac554524722e1b9f41e99a777a4d0330461590705e534f05fcf5",
+   "overlaps": 0,
+   "rooms": 45
+  },
+  "WARF": {
+   "fallback": "",
+   "hash": "f1851c0ff933d6c3c8291beeb644877f36b00d1a6169c8c28bb9a889e44e4265",
+   "overlaps": 0,
+   "rooms": 95
+  },
+  "WARG": {
+   "fallback": "",
+   "hash": "a39f3ad881b08852ea6d5700b180903cc6f89ef6967157d4d29463b3705843e5",
+   "overlaps": 0,
+   "rooms": 72
+  },
+  "WAUA": {
+   "fallback": "",
+   "hash": "8788681d85ca0e4ad5b2549be83bd5c4bf170b7b97e48b028ad5b2dd41f5c07c",
+   "overlaps": 0,
+   "rooms": 35
+  },
+  "WBLA": {
+   "fallback": "",
+   "hash": "289042f55dff00a60f6be90c96ac26ef8ba68c6d44d329ba69aad10ba9f2d03d",
+   "overlaps": 0,
+   "rooms": 37
+  },
+  "WDSR": {
+   "fallback": "",
+   "hash": "26809375b11661599627eac2639f21735b6593c0a281c134a763d1cd1da41f20",
+   "overlaps": 0,
+   "rooms": 16
+  },
+  "WGWR": {
+   "fallback": "",
+   "hash": "283d1f4bef8bbfcb23c12563cb0d2c0d68b2fbaa1ce2b3e4956f7e1e283a16a6",
+   "overlaps": 0,
+   "rooms": 28
+  },
+  "WHIR": {
+   "fallback": "",
+   "hash": "a09b9a788f244d3d57ec0f4eeece43ff01e2904c4a412f7d808e389622010b31",
+   "overlaps": 0,
+   "rooms": 43
+  },
+  "WMPA": {
+   "fallback": "",
+   "hash": "4612817c535d450b51cd1def494c82f4fbcc2b5e1c06402e7f5a23d76687dfd7",
+   "overlaps": 0,
+   "rooms": 37
+  },
+  "WORA": {
+   "fallback": "",
+   "hash": "03f358964c9218374e8d3fde0c7bd660cee9e3054eb44fc43c0d2771668aaac9",
+   "overlaps": 0,
+   "rooms": 77
+  },
+  "WPGA": {
+   "fallback": "",
+   "hash": "3e1f5ed131bbe5f40b0e27149a372448a35f2e133eecb28f26638f93e425891e",
+   "overlaps": 0,
+   "rooms": 55
+  },
+  "WPTA": {
+   "fallback": "",
+   "hash": "e913ad0d9126020511b84208443bc9914264d9ced6bd4a97f39cc5bd6542f88f",
+   "overlaps": 0,
+   "rooms": 33
+  },
+  "WRFA": {
+   "fallback": "",
+   "hash": "2b7bbb85001a3e9105fa6c5c53326ffb894e8710adda2fd4d214205bdaa3a3e6",
+   "overlaps": 0,
+   "rooms": 40
+  },
+  "WRFB": {
+   "fallback": "",
+   "hash": "488f30cf9b259ab9eaa7445db6a392d7ae8710153e89275f01a181292d1a759a",
+   "overlaps": 0,
+   "rooms": 29
+  },
+  "WRRA": {
+   "fallback": "",
+   "hash": "a1985c84381b8c74bbecc01792fcf46a4bec2f53e5282fcf1f90f623654076fa",
+   "overlaps": 0,
+   "rooms": 62
+  },
+  "WRSA": {
+   "fallback": "",
+   "hash": "301e8412cbc32ace83e39e991eaea4c0671dd71c6ff9fd98d3d3165a07246a13",
+   "overlaps": 0,
+   "rooms": 16
+  },
+  "WSKA": {
+   "fallback": "",
+   "hash": "cddca1ef581d0ef597c612b91f5605e27794e9bc0ca7461188ebe5bf8c46ad54",
+   "overlaps": 0,
+   "rooms": 33
+  },
+  "WSKB": {
+   "fallback": "",
+   "hash": "a49b40b95ab41b33ec8ff085370b300884ea6f64be34a87b5f4ccd0c889658ff",
+   "overlaps": 0,
+   "rooms": 38
+  },
+  "WSKC": {
+   "fallback": "",
+   "hash": "44482fae0f48a0d52abab19e004e651d454fd7dfe684c8b6be992387e1a5803a",
+   "overlaps": 0,
+   "rooms": 31
+  },
+  "WSKD": {
+   "fallback": "",
+   "hash": "e53506eda33fc98d0e8577de35be4bb2060464c1036efd505fdff27714240a11",
+   "overlaps": 0,
+   "rooms": 46
+  },
+  "WSSR": {
+   "fallback": "",
+   "hash": "4abb1ee08d0b4330962e498b9a2bb38168851325a9e478d4a9e6a8c1d1aaee5c",
+   "overlaps": 0,
+   "rooms": 11
+  },
+  "WSUR": {
+   "fallback": "",
+   "hash": "ad9fe9adc2d84ce8902bfe70161ff72c0e0ddb35173bed3478326eeda7577b24",
+   "overlaps": 0,
+   "rooms": 22
+  },
+  "WTDA": {
+   "fallback": "",
+   "hash": "27a18a00c910aa921c159e60f268e97f4184366117eacbcd020cc370a89bb900",
+   "overlaps": 0,
+   "rooms": 38
+  },
+  "WTDB": {
+   "fallback": "",
+   "hash": "7064acb4ae1ebfd2554ce4a02f1e435496a06ff534ef51ced416fbd4537f50bf",
+   "overlaps": 0,
+   "rooms": 46
+  },
+  "WVWA": {
+   "fallback": "",
+   "hash": "a1446fe0a325b920bb92b8d02546d79056de4ee6dd941be7399ae567c2244402",
+   "overlaps": 0,
+   "rooms": 37
+  },
+  "WVWB": {
+   "fallback": "",
+   "hash": "d629000a7190d1774abe8a9fd473d98dad6e9cab25ef78bfdea62739018b3958",
+   "overlaps": 0,
+   "rooms": 23
+  },
+  "XM": {
+   "fallback": "",
+   "hash": "062cc3c5d534b0e9c2a6f04d737b08e1c2c68fe989a97358b2b52c5ad1d3b543",
+   "overlaps": 0,
+   "rooms": 76
+  },
+  "XW": {
+   "fallback": "",
+   "hash": "a4f6262ece592cd896d86396866d7a7279ec0eaf738e04801791cdf77c81a3a0",
+   "overlaps": 0,
+   "rooms": 15
+  },
+  "Z1": {
+   "fallback": "",
+   "hash": "3247cb5a21198d14dfa4ab4834290ff9017c40a72a7f5a8f795c7ae8ad1eecd2",
+   "overlaps": 0,
+   "rooms": 46
+  },
+  "Z2": {
+   "fallback": "",
+   "hash": "07d5a4933ef1b02d1b85d97013fe2093525dddb5029710213f459bb57e30e6b4",
+   "overlaps": 0,
+   "rooms": 53
+  },
+  "Z3": {
+   "fallback": "",
+   "hash": "128429dab7afc2ff129969f4260799410f23711a6608c9be05098e10fe41bf1e",
+   "overlaps": 0,
+   "rooms": 59
+  },
+  "Z4": {
+   "fallback": "",
+   "hash": "6acc78cfd9cdf72b51f549a297eb102345dc1c2ee8c0f0352d809a4786a8f0ee",
+   "overlaps": 0,
+   "rooms": 79
+  },
+  "Z5": {
+   "fallback": "",
+   "hash": "f07c092af69c3fe5301b0fdcdec3a307890c3033267af3fc87b403b0a623908c",
+   "overlaps": 0,
+   "rooms": 81
+  }
+ },
+ "schema": 1
+}

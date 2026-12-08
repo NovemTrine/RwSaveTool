@@ -255,7 +255,11 @@ def score(code, truth_mode="map", near_frac=NEAR_FRAC):
     t0 = time.time()
     with open(adapter.region_path(code), encoding="utf-8") as fh:
         data = json.load(fh)
-    src = ((data.get("layers") or [{}])[0].get("source") or {})
+    # 真值地图要**跨层找**：`layers[0]` 常常是某个补丁包（FR 的 0 层是 District4B，
+    # 只带 world 文件没有 map），只看第 0 层会把整区判成"没有真值"——FR 就是这样
+    # 一直没进过 quad 统计，问题也就一直看不见。合并所有层的 worldDirs，顺序不变。
+    src = {"worldDirs": [d for layer in (data.get("layers") or [])
+                         for d in ((layer.get("source") or {}).get("worldDirs") or [])]}
 
     region = adapter.load_rooms(code)
     rooms = region["rooms"]
